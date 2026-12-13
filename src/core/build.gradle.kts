@@ -104,7 +104,8 @@ dependencies {
     }
     implementation("org.unbescape:unbescape")
     implementation("org.apache.tika:tika-core") {
-        isTransitive = false
+        // Keep Tika's IO and XML dependencies. BreakTest does not use its Markdown writer.
+        exclude(group = "org.commonmark")
     }
     implementation("org.apache.xmlgraphics:xmlgraphics-commons")
     implementation("org.brotli:dec")

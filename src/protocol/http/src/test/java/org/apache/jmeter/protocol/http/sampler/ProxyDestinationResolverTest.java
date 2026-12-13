@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
+import java.nio.file.Path;
 
 import org.apache.hc.client5.http.protocol.HttpClientContext;
 import org.apache.hc.core5.http.HttpHost;
@@ -32,6 +33,7 @@ import org.apache.jmeter.threads.JMeterContextService;
 import org.apache.jmeter.threads.JMeterVariables;
 import org.apache.jorphan.test.JMeterSerialTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ProxyDestinationResolverTest implements JMeterSerialTest {
     @Test
@@ -100,21 +102,13 @@ class ProxyDestinationResolverTest implements JMeterSerialTest {
     }
 
     @Test
-    void globalEndpointAndCredentialRegressionsInFreshJvm() throws Exception {
+    void globalEndpointAndCredentialRegressionsInFreshJvm(@TempDir Path directory) throws Exception {
         // Proxy globals are static finals, so each scenario needs a fresh JVM.
-        var entries = new java.util.LinkedHashSet<String>();
-        entries.add(System.getProperty("java.class.path"));
-        for (ClassLoader loader = getClass().getClassLoader(); loader != null; loader = loader.getParent()) {
-            if (loader instanceof java.net.URLClassLoader urls) {
-                for (var url : urls.getURLs()) {
-                    entries.add(java.nio.file.Path.of(url.toURI()).toString());
-                }
-            }
-        }
+        String classpath = ProbeClasspath.argument(directory);
         for (String scenario : new String[] {"missing-port", "credentials"}) {
             var process = new ProcessBuilder(
-                    java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                    "-cp", String.join(java.io.File.pathSeparator, entries),
+                    Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    classpath,
                     getClass().getName(), scenario).inheritIO().start();
             try {
                 assertTrue(process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS), "Child JVM timed out");
