@@ -30,6 +30,7 @@
 <p>The HTTP sampler avoids building a collection on the first response when it reads the response processing mode. Existing plans keep their saved modes and unknown values retain the previous fallback. (<a href="https://github.com/Breaking-IT/breaktest/pull/293">#293</a>)</p>
 <ch_section>Parallel downloads and TLS</ch_section>
 <p>Parallel requests can reuse up to six idle 8 KiB read buffers per visitor. Each active read has its own buffer. Sequential requests keep using a thread-local buffer. With default SunJSSE settings, HttpClient 5 can reuse the filtered cipher list across connections. TLS sessions and client identities stay separate. (<a href="https://github.com/Breaking-IT/breaktest/pull/294">#294</a>)</p>
+<p>Dedicated HTTP/2 reactors now close connections that finish opening during user shutdown. This avoids a five-second wait when cancellation races with TCP setup. (<a href="https://github.com/Breaking-IT/breaktest/pull/298">#298</a>)</p>
 <ch_section>Live property lookups</ch_section>
 <p>Standalone calls to <code>__P</code>, single-argument <code>__property</code> and <code>__isPropDefined</code> with literal arguments now prepare the lookup when the plan compiles. Scripts and plugins can still change a property during a run. The next evaluation sees the new value. Dynamic arguments and calls that assign variables keep their existing behavior. (<a href="https://github.com/Breaking-IT/breaktest/pull/295">#295</a>)</p>
 <ch_section>Libraries and reports</ch_section>

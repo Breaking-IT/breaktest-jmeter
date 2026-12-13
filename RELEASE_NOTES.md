@@ -25,6 +25,8 @@ The HTTP sampler avoids building a collection on the first response when it read
 
 Parallel requests can reuse up to six idle 8 KiB read buffers per visitor. Each active read has its own buffer. Sequential requests keep using a thread-local buffer. With default SunJSSE settings, HttpClient 5 can reuse the filtered cipher list across connections. TLS sessions and client identities stay separate. ([#294](https://github.com/Breaking-IT/breaktest/pull/294))
 
+Dedicated HTTP/2 reactors now close connections that finish opening during user shutdown. This avoids a five-second wait when cancellation races with TCP setup. ([#298](https://github.com/Breaking-IT/breaktest/pull/298))
+
 ## Live property lookups
 
 Standalone calls to `__P`, single-argument `__property` and `__isPropDefined` with literal arguments now prepare the lookup when the plan compiles. Scripts and plugins can still change a property during a run. The next evaluation sees the new value. Dynamic arguments and calls that assign variables keep their existing behavior. ([#295](https://github.com/Breaking-IT/breaktest/pull/295))

@@ -396,6 +396,10 @@ Run the GUI through Gradle:
 ./gradlew runGui
 ```
 
+When building from an extracted source archive, run `git init` in the
+extracted directory first. The Gradle release plugin requires a Git repository.
+Use `./gradlew -Prelease :src:dist:createDist` to build the runnable distribution.
+
 Create release archives:
 
 ```sh
