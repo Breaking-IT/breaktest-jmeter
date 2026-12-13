@@ -510,8 +510,8 @@ final class HarPredefinedCorrelation {
     }
 
     private static String replacementKey(Replacement replacement) {
-        return replacement.getTargetEntryIndex() + "\u0000" + replacement.getLocation()
-                + "\u0000" + replacement.getLocationName() + "\u0000" + replacement.getMatchedLiteral();
+        return replacement.getTargetEntryIndex() + "\0" + replacement.getLocation()
+                + "\0" + replacement.getLocationName() + "\0" + replacement.getMatchedLiteral();
     }
 
     private static List<HarPredefinedCorrelation> build(List<Candidate> candidates, List<Rule> rules) {

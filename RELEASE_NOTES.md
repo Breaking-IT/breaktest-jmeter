@@ -13,6 +13,24 @@ CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 -->
 
+# BreakTest 2026.12 (unreleased) — HTTP sampling and live properties
+
+## HTTP sampling
+
+The HTTP sampler avoids building a collection on the first response when it reads the response processing mode. Existing plans keep their saved modes and unknown values retain the previous fallback. ([#293](https://github.com/Breaking-IT/breaktest/pull/293))
+
+## Parallel downloads and TLS
+
+Parallel requests can reuse up to six idle 8 KiB read buffers per visitor. Each active read has its own buffer. Sequential requests keep using a thread-local buffer. With default SunJSSE settings, HttpClient 5 can reuse the filtered cipher list across connections. TLS sessions and client identities stay separate. ([#294](https://github.com/Breaking-IT/breaktest/pull/294))
+
+## Live property lookups
+
+Standalone calls to `__P`, single-argument `__property` and `__isPropDefined` with literal arguments now prepare the lookup when the plan compiles. Scripts and plugins can still change a property during a run. The next evaluation sees the new value. Dynamic arguments and calls that assign variables keep their existing behavior. ([#295](https://github.com/Breaking-IT/breaktest/pull/295))
+
+## Libraries and reports
+
+The HTTP client moves to 5.6.6 and all bundled PH Commons modules move together to 12.9.2. HTML reports use jQuery 3.8.0 and Bootstrap 3.4.1. The build uses Gradle 9.9.4. Plugin authors should test with the bundled Kotlin standard library 2.3.20. The compiler remains at 2.2.21. ([#296](https://github.com/Breaking-IT/breaktest/pull/296))
+
 # BreakTest 2026.11.10 — MCP Plan Tools and Faster HTTP Testing
 
 This release opens the live plan editor to MCP coding harnesses, reduces HTTP sampler overhead, and improves test shutdown, pacing, replay evidence, and result navigation.

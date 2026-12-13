@@ -81,7 +81,7 @@ public class YAMLDataSet extends StructuredDataSet {
     static List<Map<String, String>> parseRecords(byte[] content) throws IOException {
         String yaml = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(content)).toString();
         try {
-            if (yaml.startsWith("\uFEFF")) {
+            if (!yaml.isEmpty() && yaml.charAt(0) == 0xFEFF) {
                 yaml = yaml.substring(1);
             }
             LoadSettings settings = LoadSettings.builder()

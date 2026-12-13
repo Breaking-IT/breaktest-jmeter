@@ -64,7 +64,7 @@ public class JSONDataSet extends StructuredDataSet {
     static List<Map<String, String>> parseRecords(byte[] content) throws IOException {
         String json = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(content)).toString();
         try {
-            if (json.startsWith("\uFEFF")) {
+            if (!json.isEmpty() && json.charAt(0) == 0xFEFF) {
                 json = json.substring(1);
             }
             Object document;

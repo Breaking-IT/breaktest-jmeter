@@ -24,6 +24,16 @@
 <body>
 <section name="Release Notes">
 
+<h1>BreakTest 2026.12 (unreleased) — HTTP sampling and live properties</h1>
+<ch_section>HTTP sampling</ch_section>
+<p>The HTTP sampler avoids building a collection on the first response when it reads the response processing mode. Existing plans keep their saved modes and unknown values retain the previous fallback. (<a href="https://github.com/Breaking-IT/breaktest/pull/293">#293</a>)</p>
+<ch_section>Parallel downloads and TLS</ch_section>
+<p>Parallel requests can reuse up to six idle 8 KiB read buffers per visitor. Each active read has its own buffer. Sequential requests keep using a thread-local buffer. With default SunJSSE settings, HttpClient 5 can reuse the filtered cipher list across connections. TLS sessions and client identities stay separate. (<a href="https://github.com/Breaking-IT/breaktest/pull/294">#294</a>)</p>
+<ch_section>Live property lookups</ch_section>
+<p>Standalone calls to <code>__P</code>, single-argument <code>__property</code> and <code>__isPropDefined</code> with literal arguments now prepare the lookup when the plan compiles. Scripts and plugins can still change a property during a run. The next evaluation sees the new value. Dynamic arguments and calls that assign variables keep their existing behavior. (<a href="https://github.com/Breaking-IT/breaktest/pull/295">#295</a>)</p>
+<ch_section>Libraries and reports</ch_section>
+<p>The HTTP client moves to 5.6.6 and all bundled PH Commons modules move together to 12.9.2. HTML reports use jQuery 3.8.0 and Bootstrap 3.4.1. The build uses Gradle 9.9.4. Plugin authors should test with the bundled Kotlin standard library 2.3.20. The compiler remains at 2.2.21. (<a href="https://github.com/Breaking-IT/breaktest/pull/296">#296</a>)</p>
+
 <h1>BreakTest 2026.11.10 — MCP Plan Tools and Faster HTTP Testing</h1>
 <p>This release opens the live plan editor to MCP coding harnesses, reduces HTTP sampler overhead, and improves test shutdown, pacing, replay evidence, and result navigation.</p>
 <ch_section>Live Plan Tools for MCP Harnesses</ch_section>

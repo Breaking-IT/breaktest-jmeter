@@ -61,9 +61,25 @@ reports the median of the six JVM medians per version. CPU and allocation
 exclude the server thread.
 
 Allocation fell in every pair. Elapsed time improved in three pairs and rose
-in three, ranging from −5.7% to +6.0%. The run showed no consistent elapsed
-time regression, but cannot rule out a small slowdown or predict performance
-under concurrent load. Dedicated idle-host confirmation remains open.
+in three, ranging from −5.7% to +6.0%.
+
+A second run on December 13 compared the same baseline with `a4be2693ca`
+using the same method. Gradle was idle, with no concurrent test suite. CPU
+was 70–86% idle before each launch on the shared machine. Four of six pairs
+finished faster. Each build completed 585,000 successful GETs in this run,
+including warmup.
+
+| Repeat run, median per successful GET | Baseline | Updated | Change |
+| --- | ---: | ---: | ---: |
+| Elapsed time | 42.21 µs | 41.13 µs | −2.6% |
+| Sampler thread CPU time | 13.23 µs | 12.74 µs | −3.7% |
+| Sampler thread allocation | 7,032 B | 6,600 B | −6.1% |
+
+Across both runs, the median of twelve JVM medians per build was 0.2% lower
+for elapsed time, 1.4% lower for sampler CPU and 6.5% lower for allocation.
+This screen found no repeatable regression for sequential keep-alive GETs.
+The machine was shared. These figures cannot rule out small differences or
+predict performance under concurrent load.
 
 ## Compatibility and performance
 

@@ -43,7 +43,7 @@ public final class SseParser {
         for (int ch; (ch = reader.read()) != -1;) {
             if (first) {
                 first = false;
-                if (ch == '\uFEFF') {
+                if (ch == 0xFEFF) { // Leading byte order mark
                     continue;
                 }
             }

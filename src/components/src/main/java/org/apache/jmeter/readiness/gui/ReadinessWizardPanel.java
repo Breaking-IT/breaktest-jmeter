@@ -916,10 +916,10 @@ public final class ReadinessWizardPanel extends JPanel implements ReadinessContr
             Object item = node.getUserObject();
             String text;
             if (item instanceof CheckResult result) {
-                text = result.checkId().title() + "  \u2014  " + result.state().label()
-                        + (result.stale() ? " (stale)" : "") + "  \u00b7  " + result.summary();
+                text = result.checkId().title() + "  —  " + result.state().label()
+                        + (result.stale() ? " (stale)" : "") + "  ·  " + result.summary();
             } else if (item instanceof Finding finding) {
-                text = finding.message() + (finding.severity() == Severity.INFO ? "" : "  \u2014  " + label(finding))
+                text = finding.message() + (finding.severity() == Severity.INFO ? "" : "  —  " + label(finding))
                         + (finding.isAccepted() ? ": " + finding.exception().reason() : "");
             } else {
                 text = String.valueOf(item);

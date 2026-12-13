@@ -137,7 +137,7 @@ public final class ReadinessAnalyzer {
                     input.hardcoded(), input.pacing());
             ReadinessCheck check = CHECKS.get(id);
             if (check == null) {
-                results.add(CheckResult.notVerified(id, "Not verified \u2014 not available without its module"));
+                results.add(CheckResult.notVerified(id, "Not verified — not available without its module"));
                 continue;
             }
             CheckOutcome outcome = check.run(context);
