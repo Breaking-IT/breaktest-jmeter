@@ -91,6 +91,13 @@ public class JMeterContext {
     }
 
     /**
+     * @return whether this context belongs to a worker sharing its parent's variables
+     */
+    public boolean isParallelWorker() {
+        return variables instanceof ParallelWorkerVariables;
+    }
+
+    /**
      * @return a pointer to the JMeter Properties.
      */
     public Properties getProperties() {
