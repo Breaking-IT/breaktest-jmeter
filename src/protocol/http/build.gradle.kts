@@ -176,6 +176,7 @@ dependencies {
     testImplementation("io.mockk:mockk")
     // Only tika-core is bundled (MIME detection); document parsers come from a user-installed tika-app
     implementation("org.apache.tika:tika-core") {
-        isTransitive = false
+        // Keep Tika's IO and XML dependencies. BreakTest does not use its Markdown writer.
+        exclude(group = "org.commonmark")
     }
 }

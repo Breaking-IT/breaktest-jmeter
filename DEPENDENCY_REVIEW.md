@@ -13,6 +13,78 @@ CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 -->
 
+# Dependency review — 2026-12-13
+
+## Runtime and tooling
+
+- HTTP and parsing updates include HttpClient 5.6.6, dnsjava 3.7.1,
+  PH Commons 12.9.2, PH CSS 8.3.0 and Tika 4.3.0. Tika requires Commons IO and
+  Commons Secure XML for stream handling and MIME detection. The distribution
+  excludes the unused CommonMark writer dependencies. The PH Commons BOM
+  aligns all eleven bundled modules, including ph-mime, at 12.9.2.
+- Jackson 2.22.4 updates JSON handling. Groovy remains at 6.0.0 because
+  the 6.0.1 candidate showed mixed scripting performance across runs.
+  Bouncy Castle 1.87 remains optional. Tika's parent POM imports Jackson BOM
+  2.23.0, so its metadata and the Jackson 2.23 parent remain in dependency
+  verification. The distribution still uses Jackson core and databind 2.22.4.
+- FlatLaf 3.8, MigLayout 11.5.2, RSyntaxTextArea 4.0.2 and Lets-Plot Kotlin
+  4.15.0 / Batik 4.11.0 update the desktop UI. Lets-Plot brings Kotlin stdlib
+  2.3.20 into the distribution. The project still compiles with Kotlin 2.2.21
+  and targets Kotlin API 1.9. The initial CI logs for Linux JDK 27 and Windows
+  and macOS JDK 25 showed no Kotlin metadata mismatch. Kotlin warns that API
+  1.9 is deprecated. Check compiler compatibility before accepting a
+  Lets-Plot update that requires a newer Kotlin metadata version.
+- The HTML report uses jQuery 3.8.0 and Bootstrap 3.4.1. Both stay on major
+  version 3 for compatibility with the report's Flot and table plugins.
+- The build uses Gradle 9.9.4 and Develocity 4.6.2. Jetty and EE10 stay aligned
+  at 12.1.16. Test libraries include Spring 7.0.11, ActiveMQ 6.3.3, MINA 2.2.10,
+  MockK 1.14.13 and Byte Buddy 1.18.17.
+
+## HTTP loopback comparison
+
+The first comparison was provisional because of high host load. After aligning
+ph-mime, we repeated the test against commit `49a252ea07` with Gradle idle.
+The shared macOS ARM64 host reported 60–85% idle CPU immediately before each
+JVM launch. No builds or test suites ran alongside the benchmark.
+
+| Median per successful GET | Baseline | Updated | Change |
+| --- | ---: | ---: | ---: |
+| Elapsed time | 41.04 µs | 41.44 µs | +1.0% |
+| Sampler thread CPU time | 12.77 µs | 12.47 µs | −2.3% |
+| Sampler thread allocation | 7,088 B | 6,600 B | −6.9% |
+
+One HttpClient 5 sampler used keep-alive against an in-process loopback HTTP
+server with a fixed JSON response. Each of six pairs alternated launch order
+on JDK 21.0.5 with a fixed 512 MiB heap. Each fresh JVM warmed up for nine
+batches of 6,500 GETs, then measured six batches of the same size. The table
+reports the median of the six JVM medians per version. CPU and allocation
+exclude the server thread.
+
+Allocation fell in every pair. Elapsed time improved in three pairs and rose
+in three, ranging from −5.7% to +6.0%. The run showed no consistent elapsed
+time regression, but cannot rule out a small slowdown or predict performance
+under concurrent load. Dedicated idle-host confirmation remains open.
+
+## Compatibility and performance
+
+PH CSS 8.4.1 increased median parsing CPU time from 14.9 to 19.3 microseconds
+for a small stylesheet with a background URL and two rules. The comparison used
+six JVMs per version with Java 21 on macOS ARM64. PH CSS 8.3.0 with the updated
+PH Commons returned to about 14.9 microseconds in follow-up runs.
+
+JEXL stays at 3.7.0 and jsoup at 1.23.2. In four alternating pairs of JVMs,
+the candidate with JEXL 3.7.1 took 70.8 ns to evaluate a compiled range check
+versus 62.7 ns at baseline. Parsing 30 HTML links and selecting them by CSS took
+14.6 microseconds with jsoup 1.24.1 versus 13.7 microseconds at baseline.
+
+JSON Smart and Accessors Smart remain at 2.6.0. The pair at 2.6.1 parsed the
+sample JSON slightly faster but consistently allocated 1,200 bytes per call
+versus 1,192 bytes at baseline.
+
+Error Prone annotations move to 2.53.0. The compiler stays at 2.44.0 because
+2.53.0 introduces warnings for the comparator's use of `Matcher.hitEnd()` that
+fail the warnings-as-errors build.
+
 # Dependency review — 2026-10-16
 
 This review compares the third-party and testing BOM pins with Maven Central

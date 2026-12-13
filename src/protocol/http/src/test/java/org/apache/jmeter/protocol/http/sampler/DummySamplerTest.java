@@ -175,19 +175,11 @@ class DummySamplerTest extends JMeterTestCase {
     @Test
     void timestampModesAreVerifiedInFreshJvms() throws Exception {
         // SampleResult captures the timestamp setting in a static final field.
-        var entries = new java.util.LinkedHashSet<String>();
-        entries.add(System.getProperty("java.class.path"));
-        for (ClassLoader loader = getClass().getClassLoader(); loader != null; loader = loader.getParent()) {
-            if (loader instanceof java.net.URLClassLoader urls) {
-                for (var url : urls.getURLs()) {
-                    entries.add(Path.of(url.toURI()).toString());
-                }
-            }
-        }
+        String classpath = ProbeClasspath.argument(directory);
         for (String mode : new String[] {"true", "false"}) {
             var process = new ProcessBuilder(
                     Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                    "-cp", String.join(java.io.File.pathSeparator, entries),
+                    classpath,
                     TimestampProbe.class.getName(), mode).inheritIO().start();
             try {
                 assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Timestamp probe timed out");

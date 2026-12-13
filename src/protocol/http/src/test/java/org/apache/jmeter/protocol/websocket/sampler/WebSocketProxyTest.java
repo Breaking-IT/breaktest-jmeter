@@ -35,12 +35,14 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.jmeter.config.ConfigTestElement;
 import org.apache.jmeter.junit.JMeterTestCase;
 import org.apache.jmeter.protocol.http.sampler.HttpProxyConfiguration;
+import org.apache.jmeter.protocol.http.sampler.ProbeClasspath;
 import org.apache.jmeter.testelement.TestElement;
 import org.apache.jmeter.threads.JMeterContextService;
 import org.apache.jmeter.threads.JMeterVariables;
@@ -48,6 +50,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 
 @Timeout(15)
 class WebSocketProxyTest extends JMeterTestCase {
@@ -161,20 +164,12 @@ class WebSocketProxyTest extends JMeterTestCase {
 
     @Test
     @Timeout(60)
-    void globalProxyAuthenticationAndNonProxyHostsInFreshJvms() throws Exception {
-        var entries = new java.util.LinkedHashSet<String>();
-        entries.add(System.getProperty("java.class.path"));
-        for (ClassLoader loader = getClass().getClassLoader(); loader != null; loader = loader.getParent()) {
-            if (loader instanceof java.net.URLClassLoader urls) {
-                for (var url : urls.getURLs()) {
-                    entries.add(java.nio.file.Path.of(url.toURI()).toString());
-                }
-            }
-        }
+    void globalProxyAuthenticationAndNonProxyHostsInFreshJvms(@TempDir Path directory) throws Exception {
+        String classpath = ProbeClasspath.argument(directory);
         for (String scenario : new String[] {"global", "bypass", "auth"}) {
             var process = new ProcessBuilder(
-                    java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                    "-Djdk.http.auth.tunneling.disabledSchemes=", "-cp", String.join(java.io.File.pathSeparator, entries),
+                    Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    "-Djdk.http.auth.tunneling.disabledSchemes=", classpath,
                     getClass().getName(), scenario).inheritIO().start();
             try {
                 assertTrue(process.waitFor(20, TimeUnit.SECONDS), "Child JVM timed out: " + scenario);

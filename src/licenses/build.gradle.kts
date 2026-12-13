@@ -69,7 +69,7 @@ val gatherSourceLicenses by tasks.registering(GatherLicenseTask::class) {
     val wrapperProps = "$rootDir/gradle/wrapper/gradle-wrapper.properties"
     inputs.file(wrapperProps).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("wrapper.props")
     addDependency("org.gradle:gradle-wrapper:${gradleWrapperVersion(wrapperProps)}", SpdxLicense.Apache_2_0)
-    addDependency(":bootstrap:3.3.4", SpdxLicense.MIT)
+    addDependency(":bootstrap:3.4.1", SpdxLicense.MIT)
     addDependency(":bootstrap-social:4.8.0", SpdxLicense.MIT)
     addDependency(":datatables:1.10.9", SpdxLicense.MIT)
     addDependency(":datatables-plugins:1.0.1", SpdxLicense.MIT)
@@ -79,7 +79,7 @@ val gatherSourceLicenses by tasks.registering(GatherLicenseTask::class) {
     addDependency(":flot.tooltip:0.8.4", SpdxLicense.MIT)
     addDependency(":font-awesome-code:4.2.0", SpdxLicense.MIT)
     addDependency(":font-awesome-font:4.2.0", SpdxLicense.OFL_1_1)
-    addDependency(":jquery:2.1.3", SpdxLicense.MIT)
+    addDependency(":jquery:3.8.0", SpdxLicense.MIT)
     addDependency(":metisMenu:1.1.3", SpdxLicense.MIT)
     addDependency(":start-bootstrap-admin2:1.0.7", SpdxLicense.Apache_2_0)
     addDependency(":openiconlibrary:", SpdxLicense.CC_BY_SA_3_0)

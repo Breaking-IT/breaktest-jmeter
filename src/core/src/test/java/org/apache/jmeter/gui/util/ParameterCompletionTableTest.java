@@ -236,18 +236,31 @@ class ParameterCompletionTableTest {
                 table.changeSelection(0, 0, false, false);
                 frame.setVisible(true);
                 frame.validate();
-                frame.toFront();
-                if (Desktop.isDesktopSupported()
-                        && Desktop.getDesktop().isSupported(Desktop.Action.APP_REQUEST_FOREGROUND)) {
-                    Desktop.getDesktop().requestForeground(true);
-                }
-                frame.requestFocus();
-                table.requestFocusInWindow();
+                requestTableFocus();
             });
         }
 
-        void awaitTableFocus() throws InterruptedException {
-            assertTrue(tableFocused.await(5, TimeUnit.SECONDS), "Table must own real focus before typing");
+        private void requestTableFocus() {
+            frame.toFront();
+            if (Desktop.isDesktopSupported()
+                    && Desktop.getDesktop().isSupported(Desktop.Action.APP_REQUEST_FOREGROUND)) {
+                Desktop.getDesktop().requestForeground(true);
+            }
+            frame.requestFocus();
+            table.requestFocusInWindow();
+        }
+
+        void awaitTableFocus() throws Exception {
+            // macOS can ignore the first request while activating the native window.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!tableFocused.await(500, TimeUnit.MILLISECONDS) && System.nanoTime() < deadline) {
+                SwingUtilities.invokeAndWait(() -> {
+                    if (tableFocused.getCount() != 0) {
+                        requestTableFocus();
+                    }
+                });
+            }
+            assertEquals(0, tableFocused.getCount(), "Table must own real focus before typing");
         }
 
         void awaitEditorFocus() throws Exception {

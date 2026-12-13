@@ -26,9 +26,10 @@ javaPlatform {
 }
 
 dependencies {
+    api(platform("com.helger.commons:ph-commons-bom:12.9.2"))
     api(platform("org.apache.groovy:groovy-bom:6.0.0"))
     api(platform("org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.11.0"))
-    api(platform("com.fasterxml.jackson:jackson-bom:2.22.3"))
+    api(platform("com.fasterxml.jackson:jackson-bom:2.22.4"))
 
     constraints {
         // api means "the dependency is for both compilation and runtime"
@@ -39,23 +40,22 @@ dependencies {
         // compilation classpath (e.g. it is used as a transitive by a third-party library)
         // then it should be declared as "api" here since we use useCompileClasspathVersions
         // to make runtime classpath consistent with the compile one.
-        api("org.ow2.asm:asm:9.11")
+        api("org.ow2.asm:asm:9.11.1")
 
         api("cglib:cglib-nodep:3.3.0")
-        api("com.fifesoft:rsyntaxtextarea:4.0.1")
-        api("com.formdev:flatlaf:3.7.2")
-        api("com.formdev:flatlaf-extras:3.7.2")
+        api("com.fifesoft:rsyntaxtextarea:4.0.2")
+        api("com.formdev:flatlaf:3.8")
+        api("com.formdev:flatlaf-extras:3.8")
         api("com.github.ben-manes.caffeine:caffeine:3.3.1")
         api("com.github.weisj:jsvg:2.2.0")
         api("com.google.auto.service:auto-service-annotations:1.1.1")
         api("com.google.auto.service:auto-service:1.1.1")
-        api("com.google.errorprone:error_prone_annotations:2.50.0")
-        api("com.helger.commons:ph-commons:12.5.1")
-        api("com.helger:ph-css:8.2.3")
+        api("com.google.errorprone:error_prone_annotations:2.53.0")
+        api("com.helger:ph-css:8.3.0")
         api("com.fasterxml.woodstox:woodstox-core:7.3.0")
         api("com.jayway.jsonpath:json-path:3.0.0")
-        api("com.miglayout:miglayout-core:11.5.1")
-        api("com.miglayout:miglayout-swing:11.5.1")
+        api("com.miglayout:miglayout-core:11.5.2")
+        api("com.miglayout:miglayout-swing:11.5.2")
         api("com.sun.activation:javax.activation:1.2.0")
         api("com.thoughtworks.xstream:xstream:1.4.21")
         api("commons-codec:commons-codec:1.23.0")
@@ -68,7 +68,7 @@ dependencies {
         }
         api("commons-logging:commons-logging:1.4.0")
         api("commons-net:commons-net:3.13.0")
-        api("dnsjava:dnsjava:3.6.5")
+        api("dnsjava:dnsjava:3.7.1")
         api("io.airlift:aircompressor:2.0.3")
         api("io.burt:jmespath-core:0.6.0")
         api("io.burt:jmespath-jackson:0.6.0")
@@ -95,7 +95,7 @@ dependencies {
         api("org.apache.commons:commons-collections4:4.6.0")
         api("org.apache.commons:commons-dbcp2:2.14.0")
         api("org.apache.commons:commons-jexl3:3.7.0")
-        api("org.apache.commons:commons-lang3:3.21.0") {
+        api("org.apache.commons:commons-lang3:3.22.0") {
             because("User might still rely on commons-lang3")
         }
         api("org.apache.commons:commons-math3:3.6.1")
@@ -118,31 +118,31 @@ dependencies {
         api("org.apache.httpcomponents:httpmime:4.5.14") {
             because("Legacy plugins might still rely on Apache HttpClient 4 APIs")
         }
-        api("org.apache.httpcomponents.client5:httpclient5:5.6.5")
+        api("org.apache.httpcomponents.client5:httpclient5:5.6.6")
         api("org.apache.logging.log4j:log4j-api:2.26.1")
         api("org.apache.logging.log4j:log4j-core:2.26.1")
         api("org.apache.logging.log4j:log4j-slf4j2-impl:2.26.1")
         api("org.apache.rat:apache-rat:0.18")
-        api("org.apache.tika:tika-core:4.1.0")
+        api("org.apache.tika:tika-core:4.3.0")
         api("org.apache.velocity:velocity:1.7")
-        api("org.apache.xmlgraphics:xmlgraphics-commons:2.11")
+        api("org.apache.xmlgraphics:xmlgraphics-commons:2.12")
         api("org.apiguardian:apiguardian-api:1.1.2")
-        api("org.bouncycastle:bcmail-jdk18on:1.86")
-        api("org.bouncycastle:bcpkix-jdk18on:1.86")
-        api("org.bouncycastle:bcprov-jdk18on:1.86")
+        api("org.bouncycastle:bcmail-jdk18on:1.87")
+        api("org.bouncycastle:bcpkix-jdk18on:1.87")
+        api("org.bouncycastle:bcprov-jdk18on:1.87")
         api("org.brotli:dec:0.1.2")
         api("org.freemarker:freemarker:2.3.35")
-        api("org.glassfish.jaxb:txw2:4.0.9")
+        api("org.glassfish.jaxb:txw2:4.0.10")
         api("org.jdom:jdom:1.1.3")
-        api("org.jetbrains.lets-plot:lets-plot-batik:4.8.0")
-        api("org.jetbrains.lets-plot:lets-plot-kotlin-jvm:4.11.2")
+        api("org.jetbrains.lets-plot:lets-plot-batik:4.11.0")
+        api("org.jetbrains.lets-plot:lets-plot-kotlin-jvm:4.15.0")
         api("org.jetbrains:annotations:26.1.0")
         api("org.jodd:jodd-core:5.3.0")
         api("org.jodd:jodd-lagarto:6.0.6")
         api("org.jodd:jodd-log:5.1.6")
         api("org.jodd:jodd-props:6.0.2")
         api("org.jsoup:jsoup:1.23.2")
-        api("org.neo4j.driver:neo4j-java-driver:6.3.0")
+        api("org.neo4j.driver:neo4j-java-driver:6.5.0")
         api("org.slf4j:jcl-over-slf4j:2.0.20")
         api("org.slf4j:slf4j-api:2.0.20")
         api("org.snakeyaml:snakeyaml-engine:3.2")
