@@ -396,6 +396,10 @@ Run the GUI through Gradle:
 ./gradlew runGui
 ```
 
+When building from an extracted source archive, run `git init` in the
+extracted directory first. The Gradle release plugin requires a Git repository.
+Use `./gradlew -Prelease :src:dist:createDist` to build the runnable distribution.
+
 Create release archives:
 
 ```sh
@@ -405,7 +409,7 @@ Create release archives:
 Release versions are configured in `gradle.properties`:
 
 ```properties
-breaktest.version=2026.11.10
+breaktest.version=2026.12.13
 ```
 
 Do not include `-SNAPSHOT` in that property. Gradle appends the snapshot suffix

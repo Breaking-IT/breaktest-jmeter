@@ -126,7 +126,6 @@ import org.apache.hc.core5.net.NamedEndpoint;
 import org.apache.hc.core5.reactor.ConnectionInitiator;
 import org.apache.hc.core5.reactor.IOReactorConfig;
 import org.apache.hc.core5.reactor.IOSession;
-import org.apache.hc.core5.reactor.IOSessionListener;
 import org.apache.hc.core5.util.CharArrayBuffer;
 import org.apache.hc.core5.util.TimeValue;
 import org.apache.hc.core5.util.Timeout;
@@ -639,16 +638,16 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         if (credentialsProvider != null) {
             builder.setDefaultCredentialsProvider(credentialsProvider);
         }
-        // Virtual reactor threads avoid one platform reactor thread per virtual user; each user
-        // keeps its own client, connection manager and TLS state. A shared reactor keeps its
-        // platform threads, one per core.
+        // Dedicated reactors can use virtual threads. Shared reactors keep platform threads.
         if (sharedReactor) {
             // Named apart from per-user reactors ("httpclient-..."): these outlive any one user.
             builder.setThreadFactory(new DefaultThreadFactory("breaktest-http-reactor", true));
         } else if (useVirtualReactorThreads(Runtime.version().feature())) {
             builder.setThreadFactory(VIRTUAL_REACTOR_THREAD_FACTORY);
         }
-        if (DEBUG_CONNECTION_CLOSURE) {
+        if (connectionManager instanceof H2RouteReuseConnectionManager manager) {
+            builder.setIOSessionListener(manager.sessionTracker);
+        } else if (DEBUG_CONNECTION_CLOSURE) {
             builder.setIOSessionListener(new H2ConnectionClosureDebugSessionListener(key.toString()));
         }
         return builder.build();
@@ -786,11 +785,12 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         private final ConcurrentMap<String, NetworkEndpoint> networkEndpointsByFirstHop = new ConcurrentHashMap<>();
         // Connections opened through this manager, so that a reset can close idle pooled ones at once
         private final Set<ManagedAsyncClientConnection> connections = ConcurrentHashMap.newKeySet();
-        private final H2SessionTracker sessionTracker = new H2SessionTracker();
+        private final H2SessionTracker sessionTracker;
 
         private H2RouteReuseConnectionManager(PoolingAsyncClientConnectionManager delegate, String authority) {
             this.delegate = delegate;
             this.authority = authority;
+            sessionTracker = DEBUG_CONNECTION_CLOSURE ? new H2ConnectionClosureDebugSessionListener(authority) : new H2SessionTracker();
         }
 
         @Override
@@ -1349,7 +1349,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                 + " connectionClosed=" + (ex instanceof ConnectionClosedException);
     }
 
-    private static final class H2ConnectionClosureDebugSessionListener implements IOSessionListener {
+    private static final class H2ConnectionClosureDebugSessionListener extends H2SessionTracker {
         private final String authority;
 
         private H2ConnectionClosureDebugSessionListener(String authority) {
@@ -1358,6 +1358,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
         @Override
         public void connected(IOSession session) {
+            super.connected(session);
             logConnectionClosureDebug("session connected authority={} thread={} {}",
                     authority, Thread.currentThread().getName(), formatSession(session));
         }

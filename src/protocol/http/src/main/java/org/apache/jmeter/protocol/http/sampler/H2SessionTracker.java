@@ -27,6 +27,7 @@ import org.apache.hc.core5.concurrent.FutureCallback;
 import org.apache.hc.core5.io.CloseMode;
 import org.apache.hc.core5.reactor.ConnectionInitiator;
 import org.apache.hc.core5.reactor.IOSession;
+import org.apache.hc.core5.reactor.IOSessionListener;
 
 /**
  * Tracks one HTTP/2 client's connects in progress and the I/O sessions they open.
@@ -36,7 +37,7 @@ import org.apache.hc.core5.reactor.IOSession;
  * the reactor alive past the graceful wait, after which the final close shuts the selector under
  * the running reactor. {@link #shutdown()} closes them before that wait.
  */
-final class H2SessionTracker {
+class H2SessionTracker implements IOSessionListener {
     private final ConcurrentMap<Object, Future<?>> pendingConnects = new ConcurrentHashMap<>();
     private final Set<IOSession> sessions = ConcurrentHashMap.newKeySet();
     private volatile boolean shutDown;
@@ -95,6 +96,23 @@ final class H2SessionTracker {
         }
         sessions.clear();
     }
+
+    // On a dedicated reactor a cancelled TCP connect can still report a session. HttpCore
+    // opens the socket before assigning its channel to the cancellable request. Cancellation
+    // in that gap suppresses the future callback below, but the reactor still sees connected.
+    @Override
+    public void connected(IOSession session) {
+        if (shutDown) {
+            session.close(CloseMode.IMMEDIATE);
+        }
+    }
+
+    @Override public void startTls(IOSession session) { }
+    @Override public void inputReady(IOSession session) { }
+    @Override public void outputReady(IOSession session) { }
+    @Override public void timeout(IOSession session) { }
+    @Override public void exception(IOSession session, Exception ex) { }
+    @Override public void disconnected(IOSession session) { }
 
     private ConnectionInitiator trackSessions(ConnectionInitiator initiator) {
         return (remoteEndpoint, remoteAddress, localAddress, timeout, attachment, callback) ->
