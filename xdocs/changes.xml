@@ -24,6 +24,11 @@
 <body>
 <section name="Release Notes">
 
+<h1>BreakTest 2026.12.16 — Updates from the renamed repository</h1>
+<p>The GUI now checks Breaking-IT/breaktest-jmeter for new releases. The Help menu, documentation, and download links point to the same repository. (<a href="https://github.com/Breaking-IT/breaktest-jmeter/pull/299">#299</a>)</p>
+<p>Install this version to keep receiving updates after the repository move. If an older installation cannot find this release, download the binary archive from the new releases page and extract it into a fresh directory.</p>
+<p><a href="https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.12.13...2026.12.16">Full changelog since 2026.12.13</a></p>
+
 <h1>BreakTest 2026.12.13 — HTTP sampling and live properties</h1>
 <p>This release reduces HTTP sampler overhead, speeds up property lookups while keeping script changes visible, and updates the libraries used by BreakTest and its HTML reports.</p>
 <ch_section>HTTP sampling</ch_section>

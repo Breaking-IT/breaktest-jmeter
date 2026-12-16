@@ -13,6 +13,14 @@ CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 -->
 
+# BreakTest 2026.12.16 — Updates from the renamed repository
+
+The GUI now checks Breaking-IT/breaktest-jmeter for new releases. The Help menu, documentation, and download links point to the same repository. ([#299](https://github.com/Breaking-IT/breaktest-jmeter/pull/299))
+
+Install this version to keep receiving updates after the repository move. If an older installation cannot find this release, download the binary archive from the new releases page and extract it into a fresh directory.
+
+[Full changelog since 2026.12.13](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.12.13...2026.12.16)
+
 # BreakTest 2026.12.13 — HTTP sampling and live properties
 
 This release reduces HTTP sampler overhead, speeds up property lookups while keeping script changes visible, and updates the libraries used by BreakTest and its HTML reports.
