@@ -50,12 +50,12 @@ public class OpenLinkAction extends AbstractAction {
 
     private static final Map<String, String> initLinkMap() {
         Map<String, String> map = new HashMap<>(4);
-        map.put(ActionNames.LINK_BUG_TRACKER, "https://github.com/Breaking-IT/breaktest/issues");
+        map.put(ActionNames.LINK_BUG_TRACKER, "https://github.com/Breaking-IT/breaktest-jmeter/issues");
         // The reference manuals are not hosted on breaktest.io; the functionality matches
         // Apache JMeter, so the upstream manual remains the best documentation link.
         map.put(ActionNames.LINK_COMP_REF, "https://jmeter.apache.org/usermanual/component_reference.html");
         map.put(ActionNames.LINK_FUNC_REF, "https://jmeter.apache.org/usermanual/functions.html");
-        map.put(ActionNames.LINK_RELEASE_NOTES, "https://github.com/Breaking-IT/breaktest/releases/latest");
+        map.put(ActionNames.LINK_RELEASE_NOTES, "https://github.com/Breaking-IT/breaktest-jmeter/releases/latest");
         return map;
     }
     /**

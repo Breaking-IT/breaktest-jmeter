@@ -25,7 +25,7 @@ plugins {
     id("build-logic.publish-to-tmp-maven-repo")
 }
 
-val repoUrl = "https://github.com/Breaking-IT/breaktest"
+val repoUrl = "https://github.com/Breaking-IT/breaktest-jmeter"
 
 publishing {
     publications.withType<MavenPublication>().configureEach {
@@ -82,7 +82,7 @@ publishing {
                 project.provider { project.description }
             )
             inceptionYear.set("1098")
-            url.set("https://github.com/Breaking-IT/breaktest")
+            url.set("https://github.com/Breaking-IT/breaktest-jmeter")
             licenses {
                 license {
                     name.set("The Apache License, Version 2.0")

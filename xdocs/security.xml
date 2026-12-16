@@ -38,11 +38,11 @@
 <section name="Reporting security issues">
   <p>
     BreakTest inherits its baseline threat model from Apache JMeter. See
-    <a href="https://github.com/Breaking-IT/breaktest/blob/main/THREAT_MODEL.md">THREAT_MODEL.md</a> for the current expanded model.
+    <a href="https://github.com/Breaking-IT/breaktest-jmeter/blob/main/THREAT_MODEL.md">THREAT_MODEL.md</a> for the current expanded model.
   </p>
   <p>
     Report potential BreakTest security vulnerabilities privately through the
-    <a href="https://github.com/Breaking-IT/breaktest/security/policy">BreakTest GitHub security policy</a>
+    <a href="https://github.com/Breaking-IT/breaktest-jmeter/security/policy">BreakTest GitHub security policy</a>
     before disclosing them in a public forum.
   </p>
   <p>

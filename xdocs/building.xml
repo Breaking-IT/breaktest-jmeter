@@ -47,7 +47,7 @@ The basic command is:</p>
 <p>
 See the list of available tasks via <code>./gradlew tasks</code> (or <code>./gradlew tasks --all</code>)
 for the other tasks that can be used. More detailed information about the available tasks can be found
-in <a href="https://github.com/Breaking-IT/breaktest/blob/main/gradle.md">gradle.md</a>.
+in <a href="https://github.com/Breaking-IT/breaktest-jmeter/blob/main/gradle.md">gradle.md</a>.
 </p>
 
 <h3>Opening project via IntelliJ IDEA</h3>
@@ -112,7 +112,7 @@ Check that patch does not break JUnit tests by running:
 <h3>Create a pull request using Git</h3>
 <ul>
     <li>Fork the BreakTest repository</li>
-    <li>Clone your forked repository locally: <source>git clone https://github.com/yourid/breaktest.git</source></li>
+    <li>Clone your forked repository locally: <source>git clone https://github.com/yourid/breaktest-jmeter.git</source></li>
     <li>Create a branch using for example issue id: <source>git branch gh123-thread-group-typo</source>
       (please refrain from using <source>master</source> and <source>main</source> branches for pull request)</li>
     <li>Checkout the new branch: <source>git checkout gh123-thread-group-typo</source></li>

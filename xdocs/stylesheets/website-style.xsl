@@ -495,14 +495,14 @@
   </xsl:template>
 
   <xsl:template match="pr">
-    <a href="https://github.com/Breaking-IT/breaktest/pull/{./text()}">
+    <a href="https://github.com/Breaking-IT/breaktest-jmeter/pull/{./text()}">
       PR#<xsl:value-of select="./text()" />
     </a>
     <xsl:call-template name="issue_separator"/>
   </xsl:template>
 
   <xsl:template match="issue">
-    <a href="https://github.com/Breaking-IT/breaktest/issues/{./text()}">
+    <a href="https://github.com/Breaking-IT/breaktest-jmeter/issues/{./text()}">
       Issue#<xsl:value-of select="./text()" />
     </a>
     <xsl:call-template name="issue_separator"/>

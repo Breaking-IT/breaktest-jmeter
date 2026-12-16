@@ -48,8 +48,8 @@ can help avoid duplicate work.
 Fork and clone the BreakTest repository:
 </p>
 <source>
-git clone https://github.com/yourid/breaktest.git
-cd breaktest
+git clone https://github.com/yourid/breaktest-jmeter.git
+cd breaktest-jmeter
 </source>
 <p>
 The translatable text files are stored as Java properties files in the source
