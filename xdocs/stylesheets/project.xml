@@ -31,7 +31,7 @@
      </menu>
      <menu name="Project">
        <item name="Download"             href="/download_breaktest.html"/>
-       <item name="GitHub"               href="https://github.com/Breaking-IT/breaktest"/>
+       <item name="GitHub"               href="https://github.com/Breaking-IT/breaktest-jmeter"/>
        <item name="Issues"               href="/issues.html"/>
        <item name="Security"             href="/security.html"/>
        <item name="Contributing"         href="/building.html"/>
@@ -39,8 +39,8 @@
      <menu name="External">
        <item name="BreakTest.io"         href="https://breaktest.io/"/>
        <item name="Apache JMeter Docs"   href="https://jmeter.apache.org/usermanual/index.html"/>
-       <item name="BreakTest License"   href="https://github.com/Breaking-IT/breaktest/blob/main/LICENSE"/>
-       <item name="Third-Party Licenses" href="https://github.com/Breaking-IT/breaktest/blob/main/NOTICE"/>
+       <item name="BreakTest License"   href="https://github.com/Breaking-IT/breaktest-jmeter/blob/main/LICENSE"/>
+       <item name="Third-Party Licenses" href="https://github.com/Breaking-IT/breaktest-jmeter/blob/main/NOTICE"/>
      </menu>
      </body>
 </project>

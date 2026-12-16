@@ -27,8 +27,8 @@
     feature requests, and documentation feedback.
   </p>
   <ul>
-    <li><a href="https://github.com/Breaking-IT/breaktest/issues">Open BreakTest issues</a></li>
-    <li><a href="https://github.com/Breaking-IT/breaktest/issues/new/choose">Create a new BreakTest issue</a></li>
+    <li><a href="https://github.com/Breaking-IT/breaktest-jmeter/issues">Open BreakTest issues</a></li>
+    <li><a href="https://github.com/Breaking-IT/breaktest-jmeter/issues/new/choose">Create a new BreakTest issue</a></li>
     <li><a href="security.html">Report a security issue privately</a></li>
   </ul>
   <note>
@@ -69,7 +69,7 @@
 
 <section name="Raising an issue">
   <p>
-    First check the <a href="https://github.com/Breaking-IT/breaktest/issues">BreakTest issue tracker</a>.
+    First check the <a href="https://github.com/Breaking-IT/breaktest-jmeter/issues">BreakTest issue tracker</a>.
     If the issue appears to be inherited from Apache JMeter, please say so and
     include the upstream version you tested. If the behavior is specific to a
     BreakTest feature, include enough detail for maintainers to reproduce it.

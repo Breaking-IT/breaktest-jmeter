@@ -35,9 +35,9 @@ sonar {
         property("sonar.host.url", System.getenv()["SONAR_HOST_URL"] ?: "http://localhost:9000")
         property("sonar.login", System.getenv()["SONAR_LOGIN"] ?: "")
         property("sonar.password", System.getenv()["SONAR_PASSWORD"] ?: "")
-        property("sonar.links.homepage", "https://github.com/Breaking-IT/breaktest")
-        property("sonar.links.scm", "https://github.com/Breaking-IT/breaktest")
-        property("sonar.links.issue", "https://github.com/Breaking-IT/breaktest/issues")
+        property("sonar.links.homepage", "https://github.com/Breaking-IT/breaktest-jmeter")
+        property("sonar.links.scm", "https://github.com/Breaking-IT/breaktest-jmeter")
+        property("sonar.links.issue", "https://github.com/Breaking-IT/breaktest-jmeter/issues")
         // Skip dependency of Sonar task on compilation tasks
         property("sonar.gradle.skipCompile", "true")
     }

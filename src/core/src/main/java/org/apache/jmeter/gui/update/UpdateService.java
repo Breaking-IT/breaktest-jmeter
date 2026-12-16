@@ -67,7 +67,7 @@ public final class UpdateService implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(UpdateService.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final URI DEFAULT_RELEASE_API =
-            URI.create("https://api.github.com/repos/Breaking-IT/breaktest/releases/latest");
+            URI.create("https://api.github.com/repos/Breaking-IT/breaktest-jmeter/releases/latest");
     private static final String LAST_CHECK_KEY = "last_successful_update_check";
     private static final long MAX_API_BYTES = 1024 * 1024;
     private static final long MAX_CHECKSUM_BYTES = 4096;
@@ -265,7 +265,7 @@ public final class UpdateService implements AutoCloseable {
         URI page;
         try {
             page = URI.create(root.path("html_url").asText(
-                    "https://github.com/Breaking-IT/breaktest/releases/tag/" + version));
+                    "https://github.com/Breaking-IT/breaktest-jmeter/releases/tag/" + version));
             requireSecureUri(page, "release page");
         } catch (IllegalArgumentException e) {
             throw new IOException("Release contains an invalid page URL", e);

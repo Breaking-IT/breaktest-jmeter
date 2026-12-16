@@ -20,20 +20,20 @@
     See the License for the specific language governing permissions and
     limitations under the License.
 -->
-  <Project rdf:about="https://github.com/Breaking-IT/breaktest">
+  <Project rdf:about="https://github.com/Breaking-IT/breaktest-jmeter">
     <created>2026-06-16</created>
     <license rdf:resource="https://spdx.org/licenses/Apache-2.0" />
     <name>BreakTest</name>
     <homepage rdf:resource="https://breaktest.io/" />
     <shortdesc>Open-source continuation of Apache JMeter for leaner load and performance testing</shortdesc>
     <description>BreakTest is an open-source continuation of Apache JMeter for load and performance testing. BreakTest Community uses Apache-2.0, while third-party materials retain their applicable licenses. BreakTest Enterprise is a separate commercially licensed product.</description>
-    <bug-database rdf:resource="https://github.com/Breaking-IT/breaktest/issues" />
-    <download-page rdf:resource="https://github.com/Breaking-IT/breaktest/releases" />
+    <bug-database rdf:resource="https://github.com/Breaking-IT/breaktest-jmeter/issues" />
+    <download-page rdf:resource="https://github.com/Breaking-IT/breaktest-jmeter/releases" />
     <programming-language>Java</programming-language>
     <repository>
       <GitRepository>
-        <location rdf:resource="https://github.com/Breaking-IT/breaktest.git" />
-        <browse rdf:resource="https://github.com/Breaking-IT/breaktest" />
+        <location rdf:resource="https://github.com/Breaking-IT/breaktest-jmeter.git" />
+        <browse rdf:resource="https://github.com/Breaking-IT/breaktest-jmeter" />
       </GitRepository>
     </repository>
   </Project>

@@ -108,7 +108,7 @@ class UpdateServiceTest {
         return """
                 {
                   "tag_name": "%1$s",
-                  "html_url": "https://github.com/Breaking-IT/breaktest/releases/tag/%1$s",
+                  "html_url": "https://github.com/Breaking-IT/breaktest-jmeter/releases/tag/%1$s",
                   "draft": false,
                   "prerelease": false,
                   "assets": [
@@ -183,7 +183,7 @@ class UpdateServiceTest {
         String json = """
                 {
                   "tag_name": "2026.07.11",
-                  "html_url": "https://github.com/Breaking-IT/breaktest/releases/tag/2026.07.11",
+                  "html_url": "https://github.com/Breaking-IT/breaktest-jmeter/releases/tag/2026.07.11",
                   "draft": false,
                   "prerelease": false,
                   "assets": [
@@ -207,7 +207,7 @@ class UpdateServiceTest {
         String json = """
                 {
                   "tag_name": "2026.07.11",
-                  "html_url": "https://github.com/Breaking-IT/breaktest/releases/tag/2026.07.11",
+                  "html_url": "https://github.com/Breaking-IT/breaktest-jmeter/releases/tag/2026.07.11",
                   "draft": false,
                   "prerelease": false,
                   "assets": [

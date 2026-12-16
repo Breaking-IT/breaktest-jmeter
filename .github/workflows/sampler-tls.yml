@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   sampler-tls:
-    if: github.repository == 'Breaking-IT/breaktest'
+    if: github.repository == 'Breaking-IT/breaktest-jmeter'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

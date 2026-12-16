@@ -345,6 +345,14 @@ such as JDBC/JMS drivers in `lib` or `lib/opt`. Set
 `breaktest.update.enabled=false` in `user.properties` to disable automatic
 checks, or change `breaktest.update.interval_hours` to adjust their frequency.
 
+If your installation still checks the old GitHub repository, set the release
+URL in `bin/user.properties` as shown below. Restart BreakTest before checking
+for updates.
+
+```properties
+breaktest.update.api_url=https://api.github.com/repos/Breaking-IT/breaktest-jmeter/releases/latest
+```
+
 Some internal property names, package names, and artifact names still use
 `jmeter` for compatibility.
 
@@ -409,7 +417,7 @@ Create release archives:
 Release versions are configured in `gradle.properties`:
 
 ```properties
-breaktest.version=2026.12.13
+breaktest.version=2026.12.16
 ```
 
 Do not include `-SNAPSHOT` in that property. Gradle appends the snapshot suffix

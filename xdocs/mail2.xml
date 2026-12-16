@@ -29,9 +29,9 @@ BreakTest currently coordinates public development through GitHub. There are no
 BreakTest mailing lists at this time.
 </p>
 <ul>
-  <li><a href="https://github.com/Breaking-IT/breaktest/issues">Issues</a> for bugs, regressions, feature requests, and documentation feedback</li>
-  <li><a href="https://github.com/Breaking-IT/breaktest/pulls">Pull requests</a> for proposed changes</li>
-  <li><a href="https://github.com/Breaking-IT/breaktest/security/policy">Security policy</a> for private vulnerability reporting</li>
+  <li><a href="https://github.com/Breaking-IT/breaktest-jmeter/issues">Issues</a> for bugs, regressions, feature requests, and documentation feedback</li>
+  <li><a href="https://github.com/Breaking-IT/breaktest-jmeter/pulls">Pull requests</a> for proposed changes</li>
+  <li><a href="https://github.com/Breaking-IT/breaktest-jmeter/security/policy">Security policy</a> for private vulnerability reporting</li>
   <li><a href="https://breaktest.io/">BreakTest website</a> for product information</li>
 </ul>
 <note>

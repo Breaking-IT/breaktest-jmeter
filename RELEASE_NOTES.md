@@ -13,29 +13,37 @@ CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 -->
 
+# BreakTest 2026.12.16 — Updates from the renamed repository
+
+The GUI now checks Breaking-IT/breaktest-jmeter for new releases. The Help menu, documentation, and download links point to the same repository. ([#299](https://github.com/Breaking-IT/breaktest-jmeter/pull/299))
+
+Install this version to keep receiving updates after the repository move. If an older installation cannot find this release, download the binary archive from the new releases page and extract it into a fresh directory.
+
+[Full changelog since 2026.12.13](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.12.13...2026.12.16)
+
 # BreakTest 2026.12.13 — HTTP sampling and live properties
 
 This release reduces HTTP sampler overhead, speeds up property lookups while keeping script changes visible, and updates the libraries used by BreakTest and its HTML reports.
 
 ## HTTP sampling
 
-The HTTP sampler avoids building a collection on the first response when it reads the response processing mode. Existing plans keep their saved modes and unknown values retain the previous fallback. ([#293](https://github.com/Breaking-IT/breaktest/pull/293))
+The HTTP sampler avoids building a collection on the first response when it reads the response processing mode. Existing plans keep their saved modes and unknown values retain the previous fallback. ([#293](https://github.com/Breaking-IT/breaktest-jmeter/pull/293))
 
 ## Parallel downloads and TLS
 
-Parallel requests can reuse up to six idle 8 KiB read buffers per visitor. Each active read has its own buffer. Sequential requests keep using a thread-local buffer. With default SunJSSE settings, HttpClient 5 can reuse the filtered cipher list across connections. TLS sessions and client identities stay separate. ([#294](https://github.com/Breaking-IT/breaktest/pull/294))
+Parallel requests can reuse up to six idle 8 KiB read buffers per visitor. Each active read has its own buffer. Sequential requests keep using a thread-local buffer. With default SunJSSE settings, HttpClient 5 can reuse the filtered cipher list across connections. TLS sessions and client identities stay separate. ([#294](https://github.com/Breaking-IT/breaktest-jmeter/pull/294))
 
-Dedicated HTTP/2 reactors now close connections that finish opening during user shutdown. This avoids a five-second wait when cancellation races with TCP setup. ([#298](https://github.com/Breaking-IT/breaktest/pull/298))
+Dedicated HTTP/2 reactors now close connections that finish opening during user shutdown. This avoids a five-second wait when cancellation races with TCP setup. ([#298](https://github.com/Breaking-IT/breaktest-jmeter/pull/298))
 
 ## Live property lookups
 
-Standalone calls to `__P`, single-argument `__property` and `__isPropDefined` with literal arguments now prepare the lookup when the plan compiles. Scripts and plugins can still change a property during a run. The next evaluation sees the new value. Dynamic arguments and calls that assign variables keep their existing behavior. ([#295](https://github.com/Breaking-IT/breaktest/pull/295))
+Standalone calls to `__P`, single-argument `__property` and `__isPropDefined` with literal arguments now prepare the lookup when the plan compiles. Scripts and plugins can still change a property during a run. The next evaluation sees the new value. Dynamic arguments and calls that assign variables keep their existing behavior. ([#295](https://github.com/Breaking-IT/breaktest-jmeter/pull/295))
 
 ## Libraries and reports
 
-The HTTP client moves to 5.6.6 and all bundled PH Commons modules move together to 12.9.2. HTML reports use jQuery 3.8.0 and Bootstrap 3.4.1. The build uses Gradle 9.9.4. Plugin authors should test with the bundled Kotlin standard library 2.3.20. The compiler remains at 2.2.21. ([#296](https://github.com/Breaking-IT/breaktest/pull/296))
+The HTTP client moves to 5.6.6 and all bundled PH Commons modules move together to 12.9.2. HTML reports use jQuery 3.8.0 and Bootstrap 3.4.1. The build uses Gradle 9.9.4. Plugin authors should test with the bundled Kotlin standard library 2.3.20. The compiler remains at 2.2.21. ([#296](https://github.com/Breaking-IT/breaktest-jmeter/pull/296))
 
-[Full changelog since 2026.11.10](https://github.com/Breaking-IT/breaktest/compare/2026.11.10...2026.12.13)
+[Full changelog since 2026.11.10](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.11.10...2026.12.13)
 
 # BreakTest 2026.11.10 — MCP Plan Tools and Faster HTTP Testing
 
@@ -48,7 +56,7 @@ This release opens the live plan editor to MCP coding harnesses, reduces HTTP sa
 - AI Repair uses the same live tools. It can keep a disabled copy of the selected thread group and revert the plan to its pre-run state. Shared variables are stored under the Shared Profile when available.
 - Agent permissions can restrict access to read, edit or run operations. Starting a full test asks for confirmation in the window by default.
 
-Sources: [#289](https://github.com/Breaking-IT/breaktest/pull/289).
+Sources: [#289](https://github.com/Breaking-IT/breaktest-jmeter/pull/289).
 
 ## Lower HTTP CPU and Memory Use
 
@@ -57,7 +65,7 @@ Sources: [#289](https://github.com/Breaking-IT/breaktest/pull/289).
 - HTTP/1.1 session buffers default to 8 KB and HTTP/2 frame size to 16 KB. Large direct-async responses use a flow-controlled pipe to keep discard, checksum and truncation modes bounded in memory.
 - Conscrypt TLS is optional when its library is installed; the JDK TLS provider remains the default. Validation checkpoints skip internal transport variables so connection state does not prevent resume.
 
-Sources: [#288](https://github.com/Breaking-IT/breaktest/pull/288).
+Sources: [#288](https://github.com/Breaking-IT/breaktest-jmeter/pull/288).
 
 ## Reliable Shutdown, Pacing and Replay
 
@@ -67,14 +75,14 @@ Sources: [#288](https://github.com/Breaking-IT/breaktest/pull/288).
 - Store Replay preserves separate response evidence for copied samplers that share a recording ID.
 - HTTP parameter clipboard paste preserves names, values, enabled state, URL encoding, content type and the Include Equals setting, including multiline and quoted fields.
 
-Sources: [#284](https://github.com/Breaking-IT/breaktest/pull/284), [#285](https://github.com/Breaking-IT/breaktest/pull/285), [#286](https://github.com/Breaking-IT/breaktest/pull/286), [#287](https://github.com/Breaking-IT/breaktest/pull/287), [#283](https://github.com/Breaking-IT/breaktest/pull/283).
+Sources: [#284](https://github.com/Breaking-IT/breaktest-jmeter/pull/284), [#285](https://github.com/Breaking-IT/breaktest-jmeter/pull/285), [#286](https://github.com/Breaking-IT/breaktest-jmeter/pull/286), [#287](https://github.com/Breaking-IT/breaktest-jmeter/pull/287), [#283](https://github.com/Breaking-IT/breaktest-jmeter/pull/283).
 
 ## Keep Your Place in Results
 
 - When Scroll automatically is off, incoming results preserve the selected sampler and the visible tree or table position, including when old results are evicted or filters change.
 - Live validation now follows the saved scrolling preference. Enable Scroll automatically to select and follow new validation results; it defaults to off for plans without an enabled setting.
 
-Sources: [#291](https://github.com/Breaking-IT/breaktest/pull/291).
+Sources: [#291](https://github.com/Breaking-IT/breaktest-jmeter/pull/291).
 
 ## Upgrade Notes
 
@@ -84,7 +92,7 @@ Sources: [#291](https://github.com/Breaking-IT/breaktest/pull/291).
 - The classic client keeps its default three-minute socket read timeout. Setting httpclient5.default_socket_timeout=0 opts out; a sampler without an explicit response timeout can then wait on a silent peer until the test stops.
 - JSR223 interruption is cooperative: scripts must respond to interruption; Java cannot safely force an uncooperative script to terminate.
 
-[Full changelog since 2026.10.26](https://github.com/Breaking-IT/breaktest/compare/2026.10.26...2026.11.10)
+[Full changelog since 2026.10.26](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.10.26...2026.11.10)
 
 # BreakTest 2026.10.26 — Apache-2.0, Recording Review, and Reliable Shutdown
 
@@ -97,7 +105,7 @@ This release makes BreakTest Community available under Apache-2.0 and improves r
 - BreakTest Enterprise remains a separate commercially licensed product. Its proprietary components are not covered by the Community license. Enterprise licensing requests may be sent to `info@breakingit.nl`.
 - The Apache License does not grant rights to the BreakTest name or logo; see NOTICE.
 
-Sources: [#279](https://github.com/Breaking-IT/breaktest/pull/279).
+Sources: [#279](https://github.com/Breaking-IT/breaktest-jmeter/pull/279).
 
 ## Review Recorded Variables Before Replacing Values
 
@@ -106,7 +114,7 @@ Sources: [#279](https://github.com/Breaking-IT/breaktest/pull/279).
 - Transaction-name edits take effect immediately in both recorder windows, including mobile recording without pressing Enter or moving focus.
 - New recorders default to Path naming unless an explicitly saved preference overrides it. The finish wizard provides more room and scrollable options.
 
-Sources: [#280](https://github.com/Breaking-IT/breaktest/pull/280).
+Sources: [#280](https://github.com/Breaking-IT/breaktest-jmeter/pull/280).
 
 ## Replay Requests With BreakTest's HTTP Engines
 
@@ -115,7 +123,7 @@ Sources: [#280](https://github.com/Breaking-IT/breaktest/pull/280).
 - Pretty Print formats the raw request body. Double-clicking a result restores the docked details pane, and replay results are revealed even when filters would hide them.
 - Recorded/replayed comparisons normalize equivalent protocol labels and matching status headers while retaining conflicting values.
 
-Sources: [#274](https://github.com/Breaking-IT/breaktest/pull/274).
+Sources: [#274](https://github.com/Breaking-IT/breaktest-jmeter/pull/274).
 
 ## Dynamic Weights and Editor Fixes
 
@@ -124,7 +132,7 @@ Sources: [#274](https://github.com/Breaking-IT/breaktest/pull/274).
 - HTTP header clipboard import preserves values containing colons.
 - Recorded HTTP error assertions ignore only the recorded status, so unrelated errors remain visible.
 
-Sources: [#275](https://github.com/Breaking-IT/breaktest/pull/275), [#276](https://github.com/Breaking-IT/breaktest/pull/276), [#277](https://github.com/Breaking-IT/breaktest/pull/277), [#278](https://github.com/Breaking-IT/breaktest/pull/278).
+Sources: [#275](https://github.com/Breaking-IT/breaktest-jmeter/pull/275), [#276](https://github.com/Breaking-IT/breaktest-jmeter/pull/276), [#277](https://github.com/Breaking-IT/breaktest-jmeter/pull/277), [#278](https://github.com/Breaking-IT/breaktest-jmeter/pull/278).
 
 ## Cleaner and Bounded Test Shutdown
 
@@ -132,7 +140,7 @@ Sources: [#275](https://github.com/Breaking-IT/breaktest/pull/275), [#276](https
 - Parallel cancellation waits are bounded by `jmeterthread.parallel.shutdown_timeout` (default 1000 ms; 0 skips the wait). Lingering workers stop their owning virtual user, cannot emit late results, and defer shared-resource cleanup until they exit.
 - HTTP/2 cleanup preserves interrupt state across clients and retries interrupted reactor shutdown waits within a fixed deadline before closing the client. HTTP/1.1 route limits are applied before waiting leases proceed.
 
-Sources: [#281](https://github.com/Breaking-IT/breaktest/pull/281).
+Sources: [#281](https://github.com/Breaking-IT/breaktest-jmeter/pull/281).
 
 ## Upgrade Notes
 
@@ -142,7 +150,7 @@ Recorder variable substitution is now opt-in and reviewed rather than automatic.
 
 Java cannot forcibly terminate an uncooperative sampler safely. Resources remain retained until it exits; on the deferred cleanup path, thread-finished callbacks run on a separate daemon thread with the owner context. Plugins relying on the original Java thread's ThreadLocal state must account for this. Cancelled calls skip postprocessors and assertions, and a genuine failure racing cancellation can be omitted.
 
-[Full changelog since 2026.10.21](https://github.com/Breaking-IT/breaktest/compare/2026.10.21...2026.10.26)
+[Full changelog since 2026.10.21](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.10.21...2026.10.26)
 
 # BreakTest 2026.10.21 — Script Readiness, Archive History, and HTTP Connection Reuse
 
@@ -158,7 +166,7 @@ This release adds evidence-based script readiness checks, recoverable saves insi
 
 Evidence stays in memory, is redacted and never logged at INFO or above. Large or binary request bodies may be truncated in recorded request data, so unresolved values in them are not verified. Exceptions can be dropped by the few legacy editors that rebuild their element on edit. See the user manual section *Script readiness* for details.
 
-Sources: [#268](https://github.com/Breaking-IT/breaktest/pull/268).
+Sources: [#268](https://github.com/Breaking-IT/breaktest-jmeter/pull/268).
 
 ## Recover Earlier Saves and Manage Archive Files
 
@@ -168,7 +176,7 @@ Sources: [#268](https://github.com/Breaking-IT/breaktest/pull/268).
 
 Version sizes exclude shared attachment content. Internal history files are protected from generic replacement and deletion. Failed saves preserve the original archive, and unreadable history is retained when recovery cannot safely inspect its dependencies.
 
-Sources: [#272](https://github.com/Breaking-IT/breaktest/pull/272).
+Sources: [#272](https://github.com/Breaking-IT/breaktest-jmeter/pull/272).
 
 ## Reuse HTTP Connections Within Each Virtual User
 
@@ -177,7 +185,7 @@ Sources: [#272](https://github.com/Breaking-IT/breaktest/pull/272).
 - **Upgrade Automatic HTTPS after discovery.** On Java 27+, Automatic starts with HC5 TCP/TLS negotiation and can use native Java HTTP/3 after a same-host, same-port Alt-Svc advertisement. New Automatic profiles enable the upgrade checkbox; explicit HTTP/1.1 and HTTP/2 do not upgrade. Failed HTTP/3 attempts clear discovery and apply a cooldown without replaying the failed request.
 - **Show only measured connection times.** Reused connections and unavailable HTTP/3 setup timings appear blank and do not contribute to connection-time averages. Actual measured zero values remain zero. Successful initial HTTP/1.1 pool waits are excluded from request start, elapsed time, and latency; surrounding transactions retain their full duration.
 
-Sources: [#269](https://github.com/Breaking-IT/breaktest/pull/269).
+Sources: [#269](https://github.com/Breaking-IT/breaktest-jmeter/pull/269).
 
 ## Reliability and Editor Fixes
 
@@ -185,7 +193,7 @@ Sources: [#269](https://github.com/Breaking-IT/breaktest/pull/269).
 - Keep correlation review controls usable in smaller windows and bound replacement confirmation dialogs for long values.
 - Reset HTTP and TLS state when starting a new user, recover closed coalesced connection leases, and prevent late advertisements from bypassing HTTP/3 cooldown.
 
-Sources: [#269](https://github.com/Breaking-IT/breaktest/pull/269), [#270](https://github.com/Breaking-IT/breaktest/pull/270), [#271](https://github.com/Breaking-IT/breaktest/pull/271).
+Sources: [#269](https://github.com/Breaking-IT/breaktest-jmeter/pull/269), [#270](https://github.com/Breaking-IT/breaktest-jmeter/pull/270), [#271](https://github.com/Breaking-IT/breaktest-jmeter/pull/271).
 
 ## Upgrade Notes
 
@@ -195,7 +203,7 @@ Connection-time exports now distinguish missing measurements: CSV leaves Connect
 
 Existing scripts without an HTTP/2 coalescing setting now enable it. Existing Automatic protocol settings retain their legacy preferences unless explicitly overridden in the plan. For explicit HTTP/3 selections in scripts without a saved HTTP/3 upgrade setting, the deprecated `httpsampler.http3.force_http3=false` now uses HC5 Automatic negotiation with Alt-Svc upgrade instead of JDK TCP fallback.
 
-[Full changelog since 2026.10.16](https://github.com/Breaking-IT/breaktest/compare/2026.10.16...2026.10.21)
+[Full changelog since 2026.10.16](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.10.16...2026.10.21)
 
 # BreakTest 2026.10.16 — OpenAPI Import, Structured Data Sets, and Resumable Validation
 
@@ -209,7 +217,7 @@ This feature release expands how you build and debug tests: generate reusable re
 
 The importer accepts JSON specifications, not YAML. External references are rejected without adding a partial fragment. Unsupported body media types and multipart file fields produce warnings so you can complete those requests manually; generated values still need review against application-specific constraints.
 
-Sources: [#261](https://github.com/Breaking-IT/breaktest/pull/261).
+Sources: [#261](https://github.com/Breaking-IT/breaktest-jmeter/pull/261).
 
 ## Drive Tests with JSON, XML, and YAML
 
@@ -218,7 +226,7 @@ Sources: [#261](https://github.com/Breaking-IT/breaktest/pull/261).
 - **Preview and edit data inside BreakTest.** Read the first ten samples without advancing record positions, edit and validate local or archived files, create missing files, and export copies. Embed data files in the JMX archive to keep a plan and its inputs together.
 - **Control how records are shared.** Share positions across all threads, within a thread group, per thread, or by a custom identifier. Recycling and stop-on-EOF controls support finite and repeating data sets. Files are loaded once per run and shared positions reset between runs.
 
-Sources: [#258](https://github.com/Breaking-IT/breaktest/pull/258).
+Sources: [#258](https://github.com/Breaking-IT/breaktest-jmeter/pull/258).
 
 ## Fix a Request and Continue Validation
 
@@ -228,7 +236,7 @@ Sources: [#258](https://github.com/Breaking-IT/breaktest/pull/258).
 
 Checkpoints belong to the latest GUI validation and are not saved in JMX files. Resume requires one validation thread and one iteration, and rejects changed execution structure or unsupported state, including parallel/fork execution and live WebSocket/SSE state. It does not roll back server-side effects. The new JSON/XML/YAML data sets do not support checkpoint restoration; run fresh validation for those plans. Local curl replay sends the captured request independently of the validation checkpoint workflow.
 
-Sources: [#262](https://github.com/Breaking-IT/breaktest/pull/262).
+Sources: [#262](https://github.com/Breaking-IT/breaktest-jmeter/pull/262).
 
 ## Editor and Runtime Reliability
 
@@ -237,7 +245,7 @@ Sources: [#262](https://github.com/Breaking-IT/breaktest/pull/262).
 - **Correct transaction timing.** Timer pauses are measured using the transaction's clock so excluded pauses are accounted for consistently.
 - **Reliable menus and fork cleanup.** Menus remain available when lib/ext contains no BreakTest jars, and a fork SKIP race at iteration boundaries is fixed.
 
-Sources: [#259](https://github.com/Breaking-IT/breaktest/pull/259), [#260](https://github.com/Breaking-IT/breaktest/pull/260), [#263](https://github.com/Breaking-IT/breaktest/pull/263), [#264](https://github.com/Breaking-IT/breaktest/pull/264), [#266](https://github.com/Breaking-IT/breaktest/pull/266).
+Sources: [#259](https://github.com/Breaking-IT/breaktest-jmeter/pull/259), [#260](https://github.com/Breaking-IT/breaktest-jmeter/pull/260), [#263](https://github.com/Breaking-IT/breaktest-jmeter/pull/263), [#264](https://github.com/Breaking-IT/breaktest-jmeter/pull/264), [#266](https://github.com/Breaking-IT/breaktest-jmeter/pull/266).
 
 ## Upgrade Notes
 
@@ -247,9 +255,9 @@ Java 21 remains the minimum runtime; HTTP/3 requires Java 27 or later.
 
 Runtime libraries also receive updates, including HttpClient 5, Jackson, Log4j, JDBC pooling, Bouncy Castle, and the desktop UI libraries.
 
-Sources: [#265](https://github.com/Breaking-IT/breaktest/pull/265).
+Sources: [#265](https://github.com/Breaking-IT/breaktest-jmeter/pull/265).
 
-[Full changelog since 2026.10.15](https://github.com/Breaking-IT/breaktest/compare/2026.10.15...2026.10.16)
+[Full changelog since 2026.10.15](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.10.15...2026.10.16)
 
 # BreakTest 2026.10.15 — Guided Review, Extractor Previews, and Faster Execution
 
@@ -261,7 +269,7 @@ This release adds step-by-step review for plan changes, more precise correlation
 - **Accept, reject, or navigate before deciding.** Accept All applies pending matches that can be shown in the editor, including previously skipped matches, while preserving rejections. Matches that cannot be revealed remain pending with an explanation. Large visibility checks run in batches and can be cancelled.
 - **Review imported correlations after import.** HAR imports defer reviewed replacements until the imported elements can be inspected in the same wizard. Deletion review covers elements, parameters, and headers.
 
-Sources: [#248](https://github.com/Breaking-IT/breaktest/pull/248).
+Sources: [#248](https://github.com/Breaking-IT/breaktest-jmeter/pull/248).
 
 ## More Precise Correlation
 
@@ -270,7 +278,7 @@ Sources: [#248](https://github.com/Breaking-IT/breaktest/pull/248).
 - **Organize custom rules in batches.** Move selected rules to an existing or new group, delete multiple rules or a custom group with confirmation, and toggle selected rules together with Space. Built-in rules remain protected.
 - **Keep problematic rules available for repair.** Invalid saved regex rules remain in the catalog with diagnostics and make no replacements. Regex work is bounded and cancellable; scans report affected rules while continuing with other fields and rules.
 
-Sources: [#247](https://github.com/Breaking-IT/breaktest/pull/247), [#249](https://github.com/Breaking-IT/breaktest/pull/249).
+Sources: [#247](https://github.com/Breaking-IT/breaktest-jmeter/pull/247), [#249](https://github.com/Breaking-IT/breaktest-jmeter/pull/249).
 
 ## Extractor Previews and Recorded Bodies
 
@@ -279,7 +287,7 @@ Sources: [#247](https://github.com/Breaking-IT/breaktest/pull/247), [#249](https
 - **Pretty-print recorded HTTP content.** Recorded Request and Recorded Response tabs offer reversible Pretty print toggles. Search navigation restores raw text so highlighted offsets stay accurate.
 - **Correct XPath2 extraction from sub-samples.** Each selected sub-sample is now read individually instead of repeatedly extracting from its parent.
 
-Sources: [#255](https://github.com/Breaking-IT/breaktest/pull/255).
+Sources: [#255](https://github.com/Breaking-IT/breaktest-jmeter/pull/255).
 
 ## Lower Execution Overhead
 
@@ -290,7 +298,7 @@ Sources: [#255](https://github.com/Breaking-IT/breaktest/pull/255).
 
 In the PR's CPU-limited Java 27 benchmark with 400 virtual users and a 1,021-byte JSON response, HTTP/3 throughput increased from roughly 1,700 to 7,460 requests per second. Results depend on the workload, runtime, and available CPU; these figures are not a general throughput guarantee.
 
-Sources: [#251](https://github.com/Breaking-IT/breaktest/pull/251), [#252](https://github.com/Breaking-IT/breaktest/pull/252), [#253](https://github.com/Breaking-IT/breaktest/pull/253).
+Sources: [#251](https://github.com/Breaking-IT/breaktest-jmeter/pull/251), [#252](https://github.com/Breaking-IT/breaktest-jmeter/pull/252), [#253](https://github.com/Breaking-IT/breaktest-jmeter/pull/253).
 
 ## Easier HTTP Request Editing
 
@@ -300,7 +308,7 @@ Sources: [#251](https://github.com/Breaking-IT/breaktest/pull/251), [#252](https
 
 Correlated resource paths beginning with a literal `/` remain eligible for conversion. **Known limitation:** if a path variable resolves to a value containing `?`, conversion can change the query separator and therefore the request URL. Parameter-value expressions remain supported.
 
-Sources: [#256](https://github.com/Breaking-IT/breaktest/pull/256).
+Sources: [#256](https://github.com/Breaking-IT/breaktest-jmeter/pull/256).
 
 ## Plan Editing and Reliability Fixes
 
@@ -310,7 +318,7 @@ Sources: [#256](https://github.com/Breaking-IT/breaktest/pull/256).
 - **Store replay for reusable transactions.** Samplers in transactions directly under the Test Fragments section can now store replay data without a Thread Group or legacy Test Fragment controller.
 - **Report AI CLI timeouts consistently.** Stopping a CLI no longer lets a stream-closure error hide the intended timeout or cancellation result.
 
-Sources: [#247](https://github.com/Breaking-IT/breaktest/pull/247), [#250](https://github.com/Breaking-IT/breaktest/pull/250), [#254](https://github.com/Breaking-IT/breaktest/pull/254), [#256](https://github.com/Breaking-IT/breaktest/pull/256).
+Sources: [#247](https://github.com/Breaking-IT/breaktest-jmeter/pull/247), [#250](https://github.com/Breaking-IT/breaktest-jmeter/pull/250), [#254](https://github.com/Breaking-IT/breaktest-jmeter/pull/254), [#256](https://github.com/Breaking-IT/breaktest-jmeter/pull/256).
 
 ## Upgrade Notes
 
@@ -326,7 +334,7 @@ httpsampler.http3.virtual_executor=false
 
 Groovy direct evaluation does not register cross-script global methods. Scripts that rely on that engine behavior can use the opt-out above. Undefined-method diagnostics may name the script class instead of the Groovy script engine.
 
-[Full changelog since 2026.10.08](https://github.com/Breaking-IT/breaktest/compare/2026.10.08...2026.10.15)
+[Full changelog since 2026.10.08](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.10.08...2026.10.15)
 
 # BreakTest 2026.10.08 — Better Correlation, Variable Search, and HTTP Fixes
 
@@ -340,19 +348,19 @@ This maintenance release makes correlation rules easier to apply and review, add
 - **Reuse more native extractors as custom rules.** Boundary, CSS, XPath, XPath2, and JSON JMESPath extractors join Regex and JSONPath support. Rules retain extractor settings such as boundaries, attributes, and namespaces.
 - **Configure the minimum captured-value length.** Each rule has a minimum length, defaulting to 6. Saving an extractor as a custom rule can inspect its recorded response and lower the minimum to the shortest non-empty capture, capped at 6; missing recordings and fallback values retain the default.
 
-Sources: [#242](https://github.com/Breaking-IT/breaktest/pull/242).
+Sources: [#242](https://github.com/Breaking-IT/breaktest-jmeter/pull/242).
 
 ## Quick Variable Search
 
 - **Find variables without scrolling through the full snapshot.** The Variables tab in View Results Tree filters immediately by literal, case-insensitive text in either the name or value. Clearing the search restores all rows, and double-clicking a filtered cell opens the displayed value.
 
-Sources: [#243](https://github.com/Breaking-IT/breaktest/pull/243).
+Sources: [#243](https://github.com/Breaking-IT/breaktest-jmeter/pull/243).
 
 ## Browser Recorder Shortcuts
 
 - **Choose Chrome, Edge, or Firefox from HAR Import.** Compact browser buttons open the recorder extension listings, including Mozilla Add-ons for Firefox. The wizard explains recording requests and grouping them into transactions.
 
-Sources: [#241](https://github.com/Breaking-IT/breaktest/pull/241).
+Sources: [#241](https://github.com/Breaking-IT/breaktest-jmeter/pull/241).
 
 ## More Accurate HTTP Replay
 
@@ -360,13 +368,13 @@ Sources: [#241](https://github.com/Breaking-IT/breaktest/pull/241).
 - **File bodies survive disabled parameters.** HTTP/1.1, HTTP/2, and the JDK HTTP/3 path use enabled parameters consistently when selecting a file body, including GET and raw-body mode. File bytes and MIME types are preserved, and PostWriter/PutWriter calculate headers that match the file they write.
 - **Keep the public argument-query behavior compatible.** HTTPSamplerBase.hasArguments() still reports configured parameters, including disabled ones. Request construction uses the new hasEnabledArguments() helper.
 
-Sources: [#244](https://github.com/Breaking-IT/breaktest/pull/244).
+Sources: [#244](https://github.com/Breaking-IT/breaktest-jmeter/pull/244).
 
 ## Upgrade Notes
 
 Correlation rule JSON files that omit maxMatches now inherit unlimited matching (maxMatches=-1), where they previously defaulted to 1. Set maxMatches=1 to retain the previous limit. Existing explicit positive limits remain in effect. Bodyless HC5 DELETE requests now omit Content-Length instead of sending 0; bodyless POST, PUT, and PATCH requests still send 0. Java 21 remains the minimum runtime, and HTTP/3 requires Java 27 or later.
 
-[Full changelog since 2026.10.07](https://github.com/Breaking-IT/breaktest/compare/2026.10.07...2026.10.08)
+[Full changelog since 2026.10.07](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.10.07...2026.10.08)
 
 # BreakTest 2026.10.07 — Faster Loading, Responsive Editors, and HAR Fixes
 
@@ -377,7 +385,7 @@ This maintenance release improves large-plan loading and editing, adds progress 
 - **Fast JMX loading is now the default.** Large plans open without initializing every element editor. Existing explicit preferences are retained; set `breaktest.gui.load.fast=false` for compatibility with components that require editor initialization on load.
 - **Large request bodies remain editable without freezing the GUI.** Oversized text and very long lines use unwrapped plain-text layout, with syntax highlighting and folding disabled. The complete content is retained, and normal editor settings return when smaller content is loaded.
 
-Sources: [#239](https://github.com/Breaking-IT/breaktest/pull/239).
+Sources: [#239](https://github.com/Breaking-IT/breaktest-jmeter/pull/239).
 
 ## Faster, Cancellable Correlation Scans
 
@@ -385,7 +393,7 @@ Sources: [#239](https://github.com/Breaking-IT/breaktest/pull/239).
 - **See scan progress and cancel unwanted work.** Predefined correlation actions, recorder review, and the HAR wizard show progress. Cancellation is cooperative between evaluations, and cancelled scans do not apply partial results.
 - **Avoid stack overflows from large extracted values.** Recorded-value matching uses literal searches instead of generating enormous regular expressions, while preserving URL-encoding behavior. Extraction-level stack overflows are skipped so remaining rules can continue.
 
-Sources: [#234](https://github.com/Breaking-IT/breaktest/pull/234), [#239](https://github.com/Breaking-IT/breaktest/pull/239).
+Sources: [#234](https://github.com/Breaking-IT/breaktest-jmeter/pull/234), [#239](https://github.com/Breaking-IT/breaktest-jmeter/pull/239).
 
 ## More Reliable HAR Imports and Replay
 
@@ -393,19 +401,19 @@ Sources: [#234](https://github.com/Breaking-IT/breaktest/pull/234), [#239](https
 - **Preserve existing URL escapes.** URL construction and relative URL resolution retain valid percent escapes when quoting spaces, braces, or malformed percent sequences, avoiding double encoding in imported request URLs.
 - **Skip legacy memory-cache hits.** Older BreakTest Chromium HARs can now identify resources cached before recording began, using recorder provenance and matching timing and transfer evidence. Ambiguous entries remain replayable.
 
-Sources: [#235](https://github.com/Breaking-IT/breaktest/pull/235), [#236](https://github.com/Breaking-IT/breaktest/pull/236), [#239](https://github.com/Breaking-IT/breaktest/pull/239).
+Sources: [#235](https://github.com/Breaking-IT/breaktest-jmeter/pull/235), [#236](https://github.com/Breaking-IT/breaktest-jmeter/pull/236), [#239](https://github.com/Breaking-IT/breaktest-jmeter/pull/239).
 
 ## Search Follows the Active Thread Group
 
 - Opening search selects the thread group containing the current tree selection, including nested elements. Selections outside a thread group retain the last-used scope for the current plan.
 
-Sources: [#238](https://github.com/Breaking-IT/breaktest/pull/238).
+Sources: [#238](https://github.com/Breaking-IT/breaktest-jmeter/pull/238).
 
 ## Upgrade Notes
 
 Existing saved upload samplers are not rewritten automatically; reimport the HAR to obtain corrected file references. Java 21 remains the minimum runtime, and HTTP/3 requires Java 27 or later.
 
-[Full changelog since 2026.10.06](https://github.com/Breaking-IT/breaktest/compare/2026.10.06...2026.10.07)
+[Full changelog since 2026.10.06](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.10.06...2026.10.07)
 
 # BreakTest 2026.10.06 — Native Test Utilities, Scoped Certificates, and Better Correlation
 
@@ -420,7 +428,7 @@ This release adds native tools for synthetic results, asynchronous coordination,
 
 Wait for value observes parameter writes within the same virtual user, including shared fork and parallel views. Global properties, external state, and objects changed in place do not trigger it; start the producer in an asynchronous fork before waiting.
 
-Sources: [#223](https://github.com/Breaking-IT/breaktest/pull/223), [#224](https://github.com/Breaking-IT/breaktest/pull/224), [#226](https://github.com/Breaking-IT/breaktest/pull/226), [#231](https://github.com/Breaking-IT/breaktest/pull/231).
+Sources: [#223](https://github.com/Breaking-IT/breaktest-jmeter/pull/223), [#224](https://github.com/Breaking-IT/breaktest-jmeter/pull/224), [#226](https://github.com/Breaking-IT/breaktest-jmeter/pull/226), [#231](https://github.com/Breaking-IT/breaktest-jmeter/pull/231).
 
 ## Scoped Client Certificates
 
@@ -428,7 +436,7 @@ Sources: [#223](https://github.com/Breaking-IT/breaktest/pull/223), [#224](https
 - **Select a certificate per virtual user.** Keystore paths, passwords, and aliases accept variables. PKCS12, JKS, and JCEKS files are supported; stores must contain a private key and certificate chain. Invalid settings fail the request rather than falling back to another identity.
 - **Keep authenticated connections isolated.** HTTP clients and TLS contexts are separated by resolved certificate identity. Existing WebSocket sessions retain their identity until closed or reconnected. Each distributed worker needs its own accessible keystore files and password values.
 
-Source: [#225](https://github.com/Breaking-IT/breaktest/pull/225).
+Source: [#225](https://github.com/Breaking-IT/breaktest-jmeter/pull/225).
 
 ## More Reliable Correlation
 
@@ -436,21 +444,21 @@ Source: [#225](https://github.com/Breaking-IT/breaktest/pull/225).
 - **Search the relevant earlier responses.** Previous-response search stays within the current thread group and follows earlier same-plan module references, including references across thread groups, while preserving fragment searches.
 - **Export individual custom correlation groups.** Share a selected group without exporting the entire custom rules collection.
 
-Sources: [#227](https://github.com/Breaking-IT/breaktest/pull/227), [#228](https://github.com/Breaking-IT/breaktest/pull/228), [#230](https://github.com/Breaking-IT/breaktest/pull/230).
+Sources: [#227](https://github.com/Breaking-IT/breaktest-jmeter/pull/227), [#228](https://github.com/Breaking-IT/breaktest-jmeter/pull/228), [#230](https://github.com/Breaking-IT/breaktest-jmeter/pull/230).
 
 ## HTTP Editor Fixes
 
 HTTP request copying now clones request state correctly. The Headers editor keeps its actions and rows accessible with wrapped tabs, narrow windows, and limited vertical space, and recovers its minimum size when content collapses. Script editors can grow again after the Wait for value editor changes.
 
-Sources: [#231](https://github.com/Breaking-IT/breaktest/pull/231), [#232](https://github.com/Breaking-IT/breaktest/pull/232).
+Sources: [#231](https://github.com/Breaking-IT/breaktest-jmeter/pull/231), [#232](https://github.com/Breaking-IT/breaktest-jmeter/pull/232).
 
 ## Runtime Compatibility
 
 Java 21 remains the minimum runtime for other protocols, but **HTTP/3 now requires Java 27 or later**. On older runtimes, explicit HTTP/3 samplers log a warning and fall back to HTTP/2 negotiation. CI now covers Java 21, 25, and 27, replacing Java 26 coverage.
 
-Source: [#229](https://github.com/Breaking-IT/breaktest/pull/229).
+Source: [#229](https://github.com/Breaking-IT/breaktest-jmeter/pull/229).
 
-[Full changelog since 2026.10.05](https://github.com/Breaking-IT/breaktest/compare/2026.10.05...2026.10.06)
+[Full changelog since 2026.10.05](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.10.05...2026.10.06)
 
 # BreakTest 2026.10.05 — Native WebSocket & SSE, Better Recording, and AI Scripting
 
@@ -463,7 +471,7 @@ BreakTest now supports WebSocket and Server-Sent Events natively, bringing long-
 - **Keep HTTP and WebSocket flows connected.** Handshakes use scoped cookies and headers, support subprotocol negotiation and TLS client certificates, and return received cookies to the user's HTTP Cookie Manager. Choose reconnect, reuse, or fail when a named session already exists.
 - **Inspect and correlate recorded conversations.** HAR imports create native Connect, Send, and client-initiated Close steps. Recorded messages retain direction, timestamps, text, and binary data. Search, replacement, and the Regex Extractor tester cover connection URLs, handshake headers, and message payloads. Results include handshake details and improved hex/ASCII viewing and copying.
 
-Sources: [#209](https://github.com/Breaking-IT/breaktest/pull/209), [#213](https://github.com/Breaking-IT/breaktest/pull/213), [#219](https://github.com/Breaking-IT/breaktest/pull/219).
+Sources: [#209](https://github.com/Breaking-IT/breaktest-jmeter/pull/209), [#213](https://github.com/Breaking-IT/breaktest-jmeter/pull/213), [#219](https://github.com/Breaking-IT/breaktest-jmeter/pull/219).
 
 ## Native Server-Sent Events
 
@@ -472,7 +480,7 @@ Sources: [#209](https://github.com/Breaking-IT/breaktest/pull/209), [#213](https
 - **Control each stream explicitly.** Named sessions support reconnect, reuse, and fail-if-present behavior. SSE Close ends the selected stream while preserving other compatible pooled connections. HTTP/2 streams can share a connection with ordinary HTTP requests from the same user.
 - **Retain recording evidence.** HAR import recognizes SSE streams and keeps event names, IDs, multiline data, timestamps, and transaction associations in the saved recording archive.
 
-Source: [#215](https://github.com/Breaking-IT/breaktest/pull/215).
+Source: [#215](https://github.com/Breaking-IT/breaktest-jmeter/pull/215).
 
 ## A Better Proxy Recorder for HTTP, WebSocket, and SSE
 
@@ -483,7 +491,7 @@ Source: [#215](https://github.com/Breaking-IT/breaktest/pull/215).
 
 Incoming messages and events are recording evidence; the recorder does not infer application-specific assertions or event handlers.
 
-Source: [#218](https://github.com/Breaking-IT/breaktest/pull/218).
+Source: [#218](https://github.com/Breaking-IT/breaktest-jmeter/pull/218).
 
 ## Leaner AI Repair and More Powerful Script Creation
 
@@ -494,7 +502,7 @@ Source: [#218](https://github.com/Breaking-IT/breaktest/pull/218).
 
 Synthetic replay checks a generated flow against a local fixture; it does not establish compatibility with your real backend. Native creation capabilities depend on the installed element's exposed settings; file-backed authoring and some specialized properties remain limited.
 
-Sources: [#204](https://github.com/Breaking-IT/breaktest/pull/204), [#214](https://github.com/Breaking-IT/breaktest/pull/214).
+Sources: [#204](https://github.com/Breaking-IT/breaktest-jmeter/pull/204), [#214](https://github.com/Breaking-IT/breaktest-jmeter/pull/214).
 
 ## Scoped Proxy Routing
 
@@ -502,14 +510,14 @@ Sources: [#204](https://github.com/Breaking-IT/breaktest/pull/204), [#214](https
 - **Override settings where they belong.** Global settings provide the baseline, HTTP Request Defaults can override the proxy policy, and HTTP Request samplers can override it again. A filter-only override can reuse the broader proxy endpoint. Global credentials are used only when the proxy host also comes from global settings.
 - **Use the same routing for streaming traffic.** SSE follows HTTP proxy routing. WebSocket Connect inherits proxy settings, filters, and bypass from HTTP Request Defaults, with global fallback, for both `ws://` and `wss://`. Proxy failures never silently fall back to direct connections.
 
-Sources: [#220](https://github.com/Breaking-IT/breaktest/pull/220), [#221](https://github.com/Breaking-IT/breaktest/pull/221).
+Sources: [#220](https://github.com/Breaking-IT/breaktest-jmeter/pull/220), [#221](https://github.com/Breaking-IT/breaktest-jmeter/pull/221).
 
 ## Other Improvements
 
-- **More precise search and cleanup:** scope searches to a thread group, choose search areas, and target header/parameter names or values. Preview and remove individual rows without deleting their requests, optionally remove emptied controllers, and undo the operation. Recorded-response search opens the exact occurrence. [#205](https://github.com/Breaking-IT/breaktest/pull/205), [#207](https://github.com/Breaking-IT/breaktest/pull/207)
-- **Smoother importing and editing:** HAR thread groups default to Stop on validation errors, HAR Import links to the Chrome and Edge recorder extensions, loaded/imported thread groups expand to reveal their contents, and editing a scenario loop count no longer triggers a document-notification exception. [#203](https://github.com/Breaking-IT/breaktest/pull/203), [#207](https://github.com/Breaking-IT/breaktest/pull/207), [#211](https://github.com/Breaking-IT/breaktest/pull/211), [#212](https://github.com/Breaking-IT/breaktest/pull/212), [#216](https://github.com/Breaking-IT/breaktest/pull/216)
-- **GUI and test reliability:** repaint recovery after wake or restore addresses partially black windows; GUI completion tests, SSE connection-reuse checks, and WebSocket listener timing tests are more robust. [#210](https://github.com/Breaking-IT/breaktest/pull/210), [#217](https://github.com/Breaking-IT/breaktest/pull/217), [#221](https://github.com/Breaking-IT/breaktest/pull/221)
-- **Simpler internals:** remove unused helpers and the obsolete Test Generator. HTTP Mirror Server and Property Display are correctly routed to Non-Test Elements when added or migrated from a legacy layout; entries already saved in Shared Profile are not moved automatically. [#208](https://github.com/Breaking-IT/breaktest/pull/208), [#210](https://github.com/Breaking-IT/breaktest/pull/210)
+- **More precise search and cleanup:** scope searches to a thread group, choose search areas, and target header/parameter names or values. Preview and remove individual rows without deleting their requests, optionally remove emptied controllers, and undo the operation. Recorded-response search opens the exact occurrence. [#205](https://github.com/Breaking-IT/breaktest-jmeter/pull/205), [#207](https://github.com/Breaking-IT/breaktest-jmeter/pull/207)
+- **Smoother importing and editing:** HAR thread groups default to Stop on validation errors, HAR Import links to the Chrome and Edge recorder extensions, loaded/imported thread groups expand to reveal their contents, and editing a scenario loop count no longer triggers a document-notification exception. [#203](https://github.com/Breaking-IT/breaktest-jmeter/pull/203), [#207](https://github.com/Breaking-IT/breaktest-jmeter/pull/207), [#211](https://github.com/Breaking-IT/breaktest-jmeter/pull/211), [#212](https://github.com/Breaking-IT/breaktest-jmeter/pull/212), [#216](https://github.com/Breaking-IT/breaktest-jmeter/pull/216)
+- **GUI and test reliability:** repaint recovery after wake or restore addresses partially black windows; GUI completion tests, SSE connection-reuse checks, and WebSocket listener timing tests are more robust. [#210](https://github.com/Breaking-IT/breaktest-jmeter/pull/210), [#217](https://github.com/Breaking-IT/breaktest-jmeter/pull/217), [#221](https://github.com/Breaking-IT/breaktest-jmeter/pull/221)
+- **Simpler internals:** remove unused helpers and the obsolete Test Generator. HTTP Mirror Server and Property Display are correctly routed to Non-Test Elements when added or migrated from a legacy layout; entries already saved in Shared Profile are not moved automatically. [#208](https://github.com/Breaking-IT/breaktest-jmeter/pull/208), [#210](https://github.com/Breaking-IT/breaktest-jmeter/pull/210)
 
 ## Upgrade Notes
 
@@ -517,13 +525,13 @@ Sources: [#220](https://github.com/Breaking-IT/breaktest/pull/220), [#221](https
 - WebSocket replay uses HTTP/1.1 Upgrade and does not negotiate `permessage-deflate`. The recorder can capture compressed WebSocket messages and HTTP/2 extended CONNECT traffic, but replay uses the native transport's supported handshake and message format.
 - WebSocket proxy routing now uses shared `http.proxyHost`, `http.proxyPort`, and `http.nonProxyHosts` settings or HTTP Request Defaults, replacing the JDK default proxy selector. Migrate plans relying on `https.proxyHost` or SOCKS properties. HTTP proxy endpoints are supported; HTTPS proxy endpoints are not. Authentication follows JDK tunneling policy. Reconnect existing sessions to apply changed proxy settings.
 - SSE reconnection is controlled by script execution; it is not automatic. SSE Close stops reception immediately; on HTTP/2, the current transport sends the stream reset when the peer next sends data.
-- The remaining remote-server precompiler mode, client-side variable APIs, and obsolete RMI test scaffolding are removed. Plugins using `PreCompiler(boolean)` or those APIs on `PreCompiler` and `JMeterContextService` must migrate to local execution. Host-accepting listener callbacks, sample-count result files, and local stop/shutdown commands remain supported. [#206](https://github.com/Breaking-IT/breaktest/pull/206)
-- The standalone WebSocket Send sampler and Test Generator are removed. Plans that contain them open with an unloaded element, which can now be deleted; recreate standalone sends with WebSocket Send. [#208](https://github.com/Breaking-IT/breaktest/pull/208), [#213](https://github.com/Breaking-IT/breaktest/pull/213)
-- The recorder's Add Assertions, Regex matching, automatic transaction timeout, and sampler-type options are removed. Transaction boundaries follow the names set while recording, including for plans with legacy timeout settings. Request headers are always captured; the former header-capture checkbox is replaced by an option to store recorded requests and responses. [#218](https://github.com/Breaking-IT/breaktest/pull/218)
-- AI repair tools refuse unscoped whole-plan replacements unless `allowWholePlan=true` is supplied, including in Full script repair. Callers of `plan_repair_actions_open_plan` must pass `threadGroupName`. [#214](https://github.com/Breaking-IT/breaktest/pull/214)
+- The remaining remote-server precompiler mode, client-side variable APIs, and obsolete RMI test scaffolding are removed. Plugins using `PreCompiler(boolean)` or those APIs on `PreCompiler` and `JMeterContextService` must migrate to local execution. Host-accepting listener callbacks, sample-count result files, and local stop/shutdown commands remain supported. [#206](https://github.com/Breaking-IT/breaktest-jmeter/pull/206)
+- The standalone WebSocket Send sampler and Test Generator are removed. Plans that contain them open with an unloaded element, which can now be deleted; recreate standalone sends with WebSocket Send. [#208](https://github.com/Breaking-IT/breaktest-jmeter/pull/208), [#213](https://github.com/Breaking-IT/breaktest-jmeter/pull/213)
+- The recorder's Add Assertions, Regex matching, automatic transaction timeout, and sampler-type options are removed. Transaction boundaries follow the names set while recording, including for plans with legacy timeout settings. Request headers are always captured; the former header-capture checkbox is replaced by an option to store recorded requests and responses. [#218](https://github.com/Breaking-IT/breaktest-jmeter/pull/218)
+- AI repair tools refuse unscoped whole-plan replacements unless `allowWholePlan=true` is supplied, including in Full script repair. Callers of `plan_repair_actions_open_plan` must pass `threadGroupName`. [#214](https://github.com/Breaking-IT/breaktest-jmeter/pull/214)
 - Plans saved with WebSocket or SSE elements or embedded stream recordings cannot be fully loaded by BreakTest 2026.09.30.1 or earlier. Keep a copy if older versions must open them.
 
-[Full changelog since 2026.09.30.1](https://github.com/Breaking-IT/breaktest/compare/2026.09.30.1...2026.10.05)
+[Full changelog since 2026.09.30.1](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.09.30.1...2026.10.05)
 
 # BreakTest 2026.09.30.1 — Hotfixes and Welcome Screen
 
@@ -531,9 +539,9 @@ This hotfix release fixes Module Controller references in migrated plans and Ker
 
 ## Hotfixes
 
-- **Module Controller references:** preserve every reference when migrating legacy plans or renaming conflicting fragments during a merge. Identical controllers in different thread groups now all receive the updated target path, avoiding missing-target failures. [#199](https://github.com/Breaking-IT/breaktest/pull/199)
-- **Kerberos authentication:** requests matching a KERBEROS Authorization Manager row use the synchronous HTTP/1.1 transport, including when HTTP/2 is selected, so authentication runs within the logged-in JAAS Subject. Authentication remains challenge-driven and restricted to SPNEGO/Kerberos; login failures are reported explicitly. [#200](https://github.com/Breaking-IT/breaktest/pull/200)
-- **HTTP sampler lifecycle:** recreate cached implementations when resolved protocol settings change and isolate client pools per user thread, preventing another user's teardown from closing an active connection. Timeout and interruption classification is preserved. [#200](https://github.com/Breaking-IT/breaktest/pull/200)
+- **Module Controller references:** preserve every reference when migrating legacy plans or renaming conflicting fragments during a merge. Identical controllers in different thread groups now all receive the updated target path, avoiding missing-target failures. [#199](https://github.com/Breaking-IT/breaktest-jmeter/pull/199)
+- **Kerberos authentication:** requests matching a KERBEROS Authorization Manager row use the synchronous HTTP/1.1 transport, including when HTTP/2 is selected, so authentication runs within the logged-in JAAS Subject. Authentication remains challenge-driven and restricted to SPNEGO/Kerberos; login failures are reported explicitly. [#200](https://github.com/Breaking-IT/breaktest-jmeter/pull/200)
+- **HTTP sampler lifecycle:** recreate cached implementations when resolved protocol settings change and isolate client pools per user thread, preventing another user's teardown from closing an active connection. Timeout and interruption classification is preserved. [#200](https://github.com/Breaking-IT/breaktest-jmeter/pull/200)
 
 ## Welcome Screen
 
@@ -543,7 +551,7 @@ This hotfix release fixes Module Controller references in migrated plans and Ker
 - Configure `welcome.show` (default `true`) and `recent.files.max` (default `9`, range `1..100`) under General & Startup. The welcome list shows the configured history; File > Open Recent remains capped at nine entries.
 - The “Don't show this screen again” checkbox saves to `user.properties`. Save failures restore the checkbox and report an error. Starting with a test file bypasses the screen.
 
-Source: [#201](https://github.com/Breaking-IT/breaktest/pull/201).
+Source: [#201](https://github.com/Breaking-IT/breaktest-jmeter/pull/201).
 
 ## Upgrade Notes
 
@@ -551,7 +559,7 @@ Source: [#201](https://github.com/Breaking-IT/breaktest/pull/201).
 - Kerberos still requires a matching Authorization Manager row and valid JAAS/realm configuration. This release does not add native Kerberos over HTTP/2. Enterprise Active Directory, cross-realm trust, and delegation are not covered by the checked-in regression tests.
 - Java 21 or later remains required. HTTP/3 over QUIC requires Java 26 or later.
 
-[Full changelog since 2026.09.30](https://github.com/Breaking-IT/breaktest/compare/2026.09.30...2026.09.30.1)
+[Full changelog since 2026.09.30](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.09.30...2026.09.30.1)
 
 # BreakTest 2026.09.30 — Fixed Plan Layout, Scenarios, and Ask AI
 
@@ -565,7 +573,7 @@ This release gives test plans a consistent home for every element. The new fixed
 - **See what will run:** the scenario editor summarizes workload peaks and duration and flags values that cannot be resolved before execution. Run the active scenario or use **Run this scenario** on another one. Non-GUI runs support `--scenario` and `--profile`.
 - **Move around and merge with less friction:** Module Controller offers **Jump to**, and double-clicking it selects its target. Merging plans reuses the existing sections, retains the open plan's name, and repairs colliding names and identities while preserving scenario, profile, and module references.
 
-Source: [#189](https://github.com/Breaking-IT/breaktest/pull/189).
+Source: [#189](https://github.com/Breaking-IT/breaktest-jmeter/pull/189).
 
 ## Ask AI, Right in the Script Editor
 
@@ -576,7 +584,7 @@ Source: [#189](https://github.com/Breaking-IT/breaktest/pull/189).
 - **Keep working while AI runs:** generated code returns to the element that initiated the request, even if you select another script. Other scripts and their unsaved edits are preserved; deleting the original element prevents the result from being applied elsewhere.
 - Follow streamed output in the AI activity log, stop a request from the log, and see elapsed time and available token counts when it finishes. A configurable timeout prevents a hung CLI from blocking subsequent requests.
 
-Sources: [#183](https://github.com/Breaking-IT/breaktest/pull/183), [#197](https://github.com/Breaking-IT/breaktest/pull/197).
+Sources: [#183](https://github.com/Breaking-IT/breaktest-jmeter/pull/183), [#197](https://github.com/Breaking-IT/breaktest-jmeter/pull/197).
 
 ## Clearer Validation and Results
 
@@ -585,7 +593,7 @@ Sources: [#183](https://github.com/Breaking-IT/breaktest/pull/183), [#197](https
 - Flat listeners again show transaction-level results by default. Enable **Children** to include child samples and nested transactions; samples outside transactions remain visible. A compact **Filter: All / Errors / Successes** selector replaces the separate outcome checkboxes. View Results Tree retains its expandable hierarchy.
 - **Jump to** and **Store replay** now work for nodes with variables in their names, including dynamic ancestor names and duplicate runtime labels.
 
-Sources: [#185](https://github.com/Breaking-IT/breaktest/pull/185), [#187](https://github.com/Breaking-IT/breaktest/pull/187), [#190](https://github.com/Breaking-IT/breaktest/pull/190), [#194](https://github.com/Breaking-IT/breaktest/pull/194).
+Sources: [#185](https://github.com/Breaking-IT/breaktest-jmeter/pull/185), [#187](https://github.com/Breaking-IT/breaktest-jmeter/pull/187), [#190](https://github.com/Breaking-IT/breaktest-jmeter/pull/190), [#194](https://github.com/Breaking-IT/breaktest-jmeter/pull/194).
 
 ## Easier Request Inspection, Replay, and Editing
 
@@ -596,7 +604,7 @@ Sources: [#185](https://github.com/Breaking-IT/breaktest/pull/185), [#187](https
 - HAR imports correctly use filename references for raw uploads when captured-file evidence identifies a unique match. A new option keeps the recorded body when it is complete and can be replayed unchanged; incomplete or ambiguous content is not silently treated as a complete upload.
 - Renaming a cloned CSV Data Set Config clears its old archive reference, so Edit, preview, and execution use the newly selected file.
 
-Sources: [#182](https://github.com/Breaking-IT/breaktest/pull/182), [#186](https://github.com/Breaking-IT/breaktest/pull/186), [#188](https://github.com/Breaking-IT/breaktest/pull/188), [#195](https://github.com/Breaking-IT/breaktest/pull/195), [#196](https://github.com/Breaking-IT/breaktest/pull/196).
+Sources: [#182](https://github.com/Breaking-IT/breaktest-jmeter/pull/182), [#186](https://github.com/Breaking-IT/breaktest-jmeter/pull/186), [#188](https://github.com/Breaking-IT/breaktest-jmeter/pull/188), [#195](https://github.com/Breaking-IT/breaktest-jmeter/pull/195), [#196](https://github.com/Breaking-IT/breaktest-jmeter/pull/196).
 
 ## Simpler Run Controls and More Reliable Execution
 
@@ -606,7 +614,7 @@ Sources: [#182](https://github.com/Breaking-IT/breaktest/pull/182), [#186](https
 - Custom closed-model workloads retain users across iterations and spread concurrency changes along a shared timeline, reducing bursty starts and accumulated schedule drift.
 - Fix late-starting workers escaping shutdown, nested keep-running forks restarting after their final boundary, and incomplete cleanup after startup failures. Regression fixtures also reduce timing and passive-port failures in CI.
 
-Sources: [#184](https://github.com/Breaking-IT/breaktest/pull/184), [#191](https://github.com/Breaking-IT/breaktest/pull/191), [#192](https://github.com/Breaking-IT/breaktest/pull/192), [#193](https://github.com/Breaking-IT/breaktest/pull/193).
+Sources: [#184](https://github.com/Breaking-IT/breaktest-jmeter/pull/184), [#191](https://github.com/Breaking-IT/breaktest-jmeter/pull/191), [#192](https://github.com/Breaking-IT/breaktest-jmeter/pull/192), [#193](https://github.com/Breaking-IT/breaktest-jmeter/pull/193).
 
 ## Upgrade Notes
 
@@ -617,7 +625,7 @@ Sources: [#184](https://github.com/Breaking-IT/breaktest/pull/184), [#191](https
 - The larger result-retention default can retain more response data in memory; adjust it for large responses. Exporting a selection with **Save as Test Fragment** does not yet carry inherited recording links.
 - Java 21 or later remains required. HTTP/3 over QUIC requires Java 26 or later; automatic HTTP/3 discovery remains opt-in.
 
-[Full changelog since 2026.09.25](https://github.com/Breaking-IT/breaktest/compare/2026.09.25...2026.09.30)
+[Full changelog since 2026.09.25](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.09.25...2026.09.30)
 
 # BreakTest 2026.09.25 — Fork Controls, Live Transactions, and Schedule Tables
 
@@ -632,7 +640,7 @@ This release simplifies Transaction Controller by removing Generate parent sampl
 - Enable optional transaction and parent-transaction IDs in CSV/XML JTL output with `jmeter.save.saveservice.transaction_ids=true`. Start events are opt-in, avoiding live-display overhead for listeners that do not need them. Transaction starts are notified at the first sampler, or at completion for naturally empty transactions.
 - Transactions cut short when a fork error ends the iteration report failure, including nested and parallel-flow transactions. Cancellation during an initial delay produces no empty transaction summary or orphaned start event.
 
-Sources: [#175](https://github.com/Breaking-IT/breaktest/pull/175), [#179](https://github.com/Breaking-IT/breaktest/pull/179).
+Sources: [#175](https://github.com/Breaking-IT/breaktest-jmeter/pull/175), [#179](https://github.com/Breaking-IT/breaktest-jmeter/pull/179).
 
 ## Fork Lifecycle and Error Handling
 
@@ -641,7 +649,7 @@ Sources: [#175](https://github.com/Breaking-IT/breaktest/pull/175), [#179](https
 - Use compact, bordered radio groups. Keep running is hidden when the enclosing thread group disables Same user, but remains available in reusable fragments. Temporarily disabling Same user or opening the editor does not silently overwrite a saved Keep running choice. A separate final-stop policy applies before changing users and at the final iteration or duration limit.
 - Clean up cancelled workers before restarting forks or resetting user variables. Fix cancellation-before-start hangs, nested-worker cleanup, timer cancellation, and fork identity through runtime controller clones.
 
-Sources: [#177](https://github.com/Breaking-IT/breaktest/pull/177), [#179](https://github.com/Breaking-IT/breaktest/pull/179).
+Sources: [#177](https://github.com/Breaking-IT/breaktest-jmeter/pull/177), [#179](https://github.com/Breaking-IT/breaktest-jmeter/pull/179).
 
 ## Ignore Sampler Results Without Scripting
 
@@ -649,7 +657,7 @@ Sources: [#177](https://github.com/Breaking-IT/breaktest/pull/177), [#179](https
 - **Ignore on success is especially useful for long polling:** successful polling responses can be left out of response-time metrics while connection errors, unsuccessful responses, and assertion failures remain visible and can still fail the transaction or trigger configured error actions. The policy runs after post-processors and assertions, so it can distinguish a successful wait from a real failure.
 - Ignored results are excluded from listeners and transaction counts, bytes, latency, connect time, and failure status; post-processing, assertions, and error actions still run. To also exclude long-poll waits from an enclosing transaction's duration, select **Sum child sampler times**; wall-clock timing modes still include the wait.
 
-Source: [#178](https://github.com/Breaking-IT/breaktest/pull/178).
+Source: [#178](https://github.com/Breaking-IT/breaktest-jmeter/pull/178).
 
 ## Scheduling and Test Plan Editing
 
@@ -658,13 +666,13 @@ Source: [#178](https://github.com/Breaking-IT/breaktest/pull/178).
 - Set an optional Max iterations on While Controller. Blank preserves the existing behavior, zero skips the loop, and variables/functions can provide the limit. Conditions can still end a loop earlier; invalid or negative limits stop the loop and log an error.
 - Get variable and function autocomplete by typing `${` in the Search Tree dialog's Search and Replace by fields.
 
-Sources: [#176](https://github.com/Breaking-IT/breaktest/pull/176), [#180](https://github.com/Breaking-IT/breaktest/pull/180), [#174](https://github.com/Breaking-IT/breaktest/pull/174).
+Sources: [#176](https://github.com/Breaking-IT/breaktest-jmeter/pull/176), [#180](https://github.com/Breaking-IT/breaktest-jmeter/pull/180), [#174](https://github.com/Breaking-IT/breaktest-jmeter/pull/174).
 
 ## HTTP/2 Cleanup
 
 - Close HTTP/2 connections immediately when a virtual user ends or resets, avoiding CPU-intensive TLS-close waits and delays when a server does not respond. This also applies to HTTP/2 selected through automatic protocol negotiation. Explicit HTTP/1.1 and HTTP/3 are unchanged.
 
-Source: [#173](https://github.com/Breaking-IT/breaktest/pull/173).
+Source: [#173](https://github.com/Breaking-IT/breaktest-jmeter/pull/173).
 
 ## Upgrade Notes and Known Limitations
 
@@ -675,7 +683,7 @@ Source: [#173](https://github.com/Breaking-IT/breaktest/pull/173).
 - Random-arrival phase flags require this release's updated schedule parser. HTTP/2 cleanup closes TCP connections without waiting for HTTP/2 GOAWAY or TLS close-notify, which some servers may log.
 - Java 21 or later remains required. HTTP/3 over QUIC requires Java 26 or later; automatic HTTP/3 discovery remains opt-in.
 
-[Full changelog since 2026.09.23](https://github.com/Breaking-IT/breaktest/compare/2026.09.23...2026.09.25)
+[Full changelog since 2026.09.23](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.09.23...2026.09.25)
 
 # BreakTest 2026.09.23 — Variable Autocomplete, Reliable Validation, and Replay Recovery
 
@@ -688,7 +696,7 @@ This release adds scoped variable and function autocomplete, improves validation
 - Supply correlation preflight evidence, batch edits and assertions, and compact validation results to reduce repeated analysis and oversized tool responses.
 - Require an explicit structured completion status from every supported agent in GUI and file-backed repair. Missing or malformed status is reported as blocked, and failed agent processes remain failures.
 
-Sources: [#163](https://github.com/Breaking-IT/breaktest/pull/163), [#164](https://github.com/Breaking-IT/breaktest/pull/164).
+Sources: [#163](https://github.com/Breaking-IT/breaktest-jmeter/pull/163), [#164](https://github.com/Breaking-IT/breaktest-jmeter/pull/164).
 
 ## Test Plan Editing
 
@@ -697,7 +705,7 @@ Sources: [#163](https://github.com/Breaking-IT/breaktest/pull/163), [#164](https
 - Create a missing local or archived CSV directly from CSV Data Set Config → Edit CSV. The file is created only when saved; cancelling leaves it uncreated.
 - Choose an existing custom correlation group from an editable dropdown when saving an extractor as a predefined correlation, or enter a new group name.
 
-Sources: [#167](https://github.com/Breaking-IT/breaktest/pull/167), [#160](https://github.com/Breaking-IT/breaktest/pull/160), [#159](https://github.com/Breaking-IT/breaktest/pull/159).
+Sources: [#167](https://github.com/Breaking-IT/breaktest-jmeter/pull/167), [#160](https://github.com/Breaking-IT/breaktest-jmeter/pull/160), [#159](https://github.com/Breaking-IT/breaktest-jmeter/pull/159).
 
 ## Validation and Transaction Accuracy
 
@@ -706,7 +714,7 @@ Sources: [#167](https://github.com/Breaking-IT/breaktest/pull/167), [#160](https
 - Correct timer exclusion in transaction measurements: trailing pauses outside a parent transaction's time window no longer produce negative or understated durations, and waits inside Synchronizing Timer or JSR223 Timer evaluation are now excluded.
 - Avoid duplicate parent transaction results when stopping an in-flight request with Start next thread loop on error enabled. Preserve separate results for non-parent transactions.
 
-Sources: [#168](https://github.com/Breaking-IT/breaktest/pull/168), [#162](https://github.com/Breaking-IT/breaktest/pull/162), [#166](https://github.com/Breaking-IT/breaktest/pull/166), [#170](https://github.com/Breaking-IT/breaktest/pull/170).
+Sources: [#168](https://github.com/Breaking-IT/breaktest-jmeter/pull/168), [#162](https://github.com/Breaking-IT/breaktest-jmeter/pull/162), [#166](https://github.com/Breaking-IT/breaktest-jmeter/pull/166), [#170](https://github.com/Breaking-IT/breaktest-jmeter/pull/170).
 
 ## Results and HTTP Replay
 
@@ -714,7 +722,7 @@ Sources: [#168](https://github.com/Breaking-IT/breaktest/pull/168), [#162](https
 - Fix Jump to navigation with disabled duplicate elements and preserve buffered result links when their source elements are renamed or moved. Deleted targets no longer redirect to another sampler with the old name.
 - Preserve `TE: trailers` on HTTP/2 and HTTP/3 requests, including HAR replay. Other unsupported TE values continue to be removed.
 
-Sources: [#171](https://github.com/Breaking-IT/breaktest/pull/171), [#161](https://github.com/Breaking-IT/breaktest/pull/161), [#169](https://github.com/Breaking-IT/breaktest/pull/169).
+Sources: [#171](https://github.com/Breaking-IT/breaktest-jmeter/pull/171), [#161](https://github.com/Breaking-IT/breaktest-jmeter/pull/161), [#169](https://github.com/Breaking-IT/breaktest-jmeter/pull/169).
 
 ## Upgrade Notes
 
@@ -722,7 +730,7 @@ Sources: [#171](https://github.com/Breaking-IT/breaktest/pull/171), [#161](https
 - Transaction measurements that exclude timers may change because timer waits and trailing pauses are now accounted for correctly. Open-model error handling no longer generates extra unscheduled iterations.
 - Java 21 or later remains required. HTTP/3 over QUIC requires Java 26 or later; automatic HTTP/3 discovery remains opt-in.
 
-[Full changelog since 2026.09.16](https://github.com/Breaking-IT/breaktest/compare/2026.09.16...2026.09.23)
+[Full changelog since 2026.09.16](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.09.16...2026.09.23)
 
 # BreakTest 2026.09.16 — Correlation Rule Management, Broader Token Detection, and Authentication Fixes
 
@@ -735,14 +743,14 @@ This release adds persistent correlation rule controls and broader automatic tok
 - Correct URL encoding for imported parameter values and POST parameter names, including @ and other reserved characters. Move correlation matching to the top of HAR import options.
 - Avoid showing the upload-review step when a recording contains only empty upload metadata.
 
-Sources: [#157](https://github.com/Breaking-IT/breaktest/pull/157), [#155](https://github.com/Breaking-IT/breaktest/pull/155).
+Sources: [#157](https://github.com/Breaking-IT/breaktest-jmeter/pull/157), [#155](https://github.com/Breaking-IT/breaktest-jmeter/pull/155).
 
 ## Authentication and Navigation
 
 - Fix NTLM authentication when the HTTP protocol is selected automatically. HTTP/3-capable requests use compatible fallback clients for NTLM, Kerberos, and Digest authentication; HTTP/3-only mode reports an explicit error when authentication requires a fallback.
 - Fix Performance Report Jump to and double-click navigation for requests and transactions executed through Module Controllers. Add Jump to in the Module Controller target tree.
 
-Sources: [#154](https://github.com/Breaking-IT/breaktest/pull/154), [#156](https://github.com/Breaking-IT/breaktest/pull/156).
+Sources: [#154](https://github.com/Breaking-IT/breaktest-jmeter/pull/154), [#156](https://github.com/Breaking-IT/breaktest-jmeter/pull/156).
 
 ## Non-GUI Execution and Maintenance
 
@@ -750,7 +758,7 @@ Sources: [#154](https://github.com/Breaking-IT/breaktest/pull/154), [#156](https
 - Allow non-GUI execution when a runtime test-element class is available but its GUI editor class is missing. GUI mode retains its existing missing-element validation.
 - Improve CI caching and parallel test execution, remove unused legacy code, and address deprecated APIs and build warnings.
 
-Sources: [#152](https://github.com/Breaking-IT/breaktest/pull/152), [#150](https://github.com/Breaking-IT/breaktest/pull/150), [#153](https://github.com/Breaking-IT/breaktest/pull/153).
+Sources: [#152](https://github.com/Breaking-IT/breaktest-jmeter/pull/152), [#150](https://github.com/Breaking-IT/breaktest-jmeter/pull/150), [#153](https://github.com/Breaking-IT/breaktest-jmeter/pull/153).
 
 ## Upgrade Notes
 
@@ -759,7 +767,7 @@ Sources: [#152](https://github.com/Breaking-IT/breaktest/pull/152), [#150](https
 - Third-party plugins referencing removed legacy APIs, including Base64Encoder and LoopbackHTTPSocket, may require updates.
 - Java 21 or later remains required. HTTP/3 over QUIC requires Java 26 or later; automatic HTTP/3 discovery remains opt-in.
 
-[Full changelog since 2026.09.13](https://github.com/Breaking-IT/breaktest/compare/2026.09.13...2026.09.16)
+[Full changelog since 2026.09.13](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.09.13...2026.09.16)
 
 # BreakTest 2026.09.13 — HAR Uploads, Shared Correlation Rules, and HTTP Improvements
 
@@ -784,8 +792,8 @@ test certificates and client-certificate authentication.
 - Fix custom correlation selection after opening another JMX, so the dialog
   uses the loaded plan's archived rules and imports into the correct plan.
 
-Sources: [#140](https://github.com/Breaking-IT/breaktest/pull/140),
-[#142](https://github.com/Breaking-IT/breaktest/pull/142).
+Sources: [#140](https://github.com/Breaking-IT/breaktest-jmeter/pull/140),
+[#142](https://github.com/Breaking-IT/breaktest-jmeter/pull/142).
 
 ## Fixes and Usability
 
@@ -801,9 +809,9 @@ Sources: [#140](https://github.com/Breaking-IT/breaktest/pull/140),
   custom correlation files, class-discovery caching, UDP receive limits,
   HTTP/2 closed-session retries, and the long-line response display guard.
 
-Sources: [#138](https://github.com/Breaking-IT/breaktest/pull/138),
-[#143](https://github.com/Breaking-IT/breaktest/pull/143),
-[#145](https://github.com/Breaking-IT/breaktest/pull/145).
+Sources: [#138](https://github.com/Breaking-IT/breaktest-jmeter/pull/138),
+[#143](https://github.com/Breaking-IT/breaktest-jmeter/pull/143),
+[#145](https://github.com/Breaking-IT/breaktest-jmeter/pull/145).
 
 ## HTTP Performance and Resource Use
 
@@ -821,11 +829,11 @@ Sources: [#138](https://github.com/Breaking-IT/breaktest/pull/138),
   context, reducing per-sample allocations. Existing plugins retain their
   current behavior unless they opt in.
 
-Sources: [#137](https://github.com/Breaking-IT/breaktest/pull/137),
-[#139](https://github.com/Breaking-IT/breaktest/pull/139),
-[#144](https://github.com/Breaking-IT/breaktest/pull/144),
-[#145](https://github.com/Breaking-IT/breaktest/pull/145),
-[#146](https://github.com/Breaking-IT/breaktest/pull/146).
+Sources: [#137](https://github.com/Breaking-IT/breaktest-jmeter/pull/137),
+[#139](https://github.com/Breaking-IT/breaktest-jmeter/pull/139),
+[#144](https://github.com/Breaking-IT/breaktest-jmeter/pull/144),
+[#145](https://github.com/Breaking-IT/breaktest-jmeter/pull/145),
+[#146](https://github.com/Breaking-IT/breaktest-jmeter/pull/146).
 
 ## HTTP/3 and TLS Compatibility
 
@@ -850,12 +858,12 @@ Sources: [#137](https://github.com/Breaking-IT/breaktest/pull/137),
 - Java 21 or later remains required; HTTP/3 over QUIC requires Java 26 or later.
   Automatic HTTP/3 discovery remains opt-in.
 
-Source: [#141](https://github.com/Breaking-IT/breaktest/pull/141).
+Source: [#141](https://github.com/Breaking-IT/breaktest-jmeter/pull/141).
 
 Also includes test and CI reliability improvements across Linux, macOS, and
 Windows, with expanded Java 26 and HTTP/3 coverage.
 
-[Full changelog since 2026.09.07](https://github.com/Breaking-IT/breaktest/compare/2026.09.07...e0e2f67ac668bd8d78b13f5a754c64a4eb799829)
+[Full changelog since 2026.09.07](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.09.07...e0e2f67ac668bd8d78b13f5a754c64a4eb799829)
 
 # BreakTest 2026.09.07 — Portable Files, CSV Editing, and Correlation Tools
 
@@ -879,8 +887,8 @@ from recorded responses.
 - Includes recording manifests, request/response content, HAR attachments, and
   correlation rules when copying elements between BreakTest processes.
 
-Sources: [#135](https://github.com/Breaking-IT/breaktest/pull/135),
-[#132](https://github.com/Breaking-IT/breaktest/pull/132).
+Sources: [#135](https://github.com/Breaking-IT/breaktest-jmeter/pull/135),
+[#132](https://github.com/Breaking-IT/breaktest-jmeter/pull/132).
 
 ## CSV Editing and Responsiveness
 
@@ -888,7 +896,7 @@ Sources: [#135](https://github.com/Breaking-IT/breaktest/pull/135),
   CSV files. Copy a CSV file directly into the JMX archive for easy portability,
   or export it back to disk.
 
-Source: [#135](https://github.com/Breaking-IT/breaktest/pull/135).
+Source: [#135](https://github.com/Breaking-IT/breaktest-jmeter/pull/135).
 
 ## Correlation and Response Tools
 
@@ -903,8 +911,8 @@ Source: [#135](https://github.com/Breaking-IT/breaktest/pull/135).
   cell's context menu. Results show sampler paths and surrounding content;
   opening a result selects the matching value in the recorded response.
 
-Sources: [#131](https://github.com/Breaking-IT/breaktest/pull/131),
-[#134](https://github.com/Breaking-IT/breaktest/pull/134).
+Sources: [#131](https://github.com/Breaking-IT/breaktest-jmeter/pull/131),
+[#134](https://github.com/Breaking-IT/breaktest-jmeter/pull/134).
 
 ## Saving, Startup, and Diagnostics
 
@@ -920,10 +928,10 @@ Sources: [#131](https://github.com/Breaking-IT/breaktest/pull/131),
 - Removes the misleading warning when no client-certificate keystore is
   configured, while retaining warnings for explicitly configured missing files.
 
-Sources: [#135](https://github.com/Breaking-IT/breaktest/pull/135),
-[#130](https://github.com/Breaking-IT/breaktest/pull/130),
-[#133](https://github.com/Breaking-IT/breaktest/pull/133),
-[#129](https://github.com/Breaking-IT/breaktest/pull/129).
+Sources: [#135](https://github.com/Breaking-IT/breaktest-jmeter/pull/135),
+[#130](https://github.com/Breaking-IT/breaktest-jmeter/pull/130),
+[#133](https://github.com/Breaking-IT/breaktest-jmeter/pull/133),
+[#129](https://github.com/Breaking-IT/breaktest-jmeter/pull/129).
 
 ## Build and Test Improvements
 
@@ -934,7 +942,7 @@ Sources: [#135](https://github.com/Breaking-IT/breaktest/pull/135),
 - Improves GUI test isolation and makes HTTP interruption testing wait for
   request receipt before interrupting it.
 
-Source: [#135](https://github.com/Breaking-IT/breaktest/pull/135).
+Source: [#135](https://github.com/Breaking-IT/breaktest-jmeter/pull/135).
 
 ## Compatibility Notes
 
@@ -945,7 +953,7 @@ Source: [#135](https://github.com/Breaking-IT/breaktest/pull/135).
 - Imported archive filenames must be portable across operating systems,
   including Windows filename restrictions.
 
-[Full changelog since 2026.08.24](https://github.com/Breaking-IT/breaktest/compare/2026.08.24...757c5c73323c5b578e27bc1e54269bd91d742bff)
+[Full changelog since 2026.08.24](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.08.24...757c5c73323c5b578e27bc1e54269bd91d742bff)
 
 # BreakTest 2026.08.24 — Scoped Search, Flagging, and Reliability Fixes
 

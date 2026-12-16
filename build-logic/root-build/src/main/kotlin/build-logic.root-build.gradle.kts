@@ -50,7 +50,7 @@ ide {
         """.trimIndent()
     )
     ideaInstructionsUri =
-        uri("https://github.com/Breaking-IT/breaktest/blob/master/CONTRIBUTING.md#intellij")
+        uri("https://github.com/Breaking-IT/breaktest-jmeter/blob/main/CONTRIBUTING.md#intellij")
     doNotDetectFrameworks("android", "jruby")
 }
 

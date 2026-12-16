@@ -18,7 +18,7 @@
 
 <!DOCTYPE document
 [
-<!ENTITY release '2026.12.13'>
+<!ENTITY release '2026.12.16'>
 <!ENTITY hellip   "&#x02026;" >
 ]>
 
@@ -39,7 +39,7 @@
         where practical.
       </p>
       <p>
-        <a href="https://github.com/Breaking-IT/breaktest/releases/latest">Open the latest GitHub release</a>
+        <a href="https://github.com/Breaking-IT/breaktest-jmeter/releases/latest">Open the latest GitHub release</a>
       </p>
     </section>
     <section name="BreakTest &release; (Requires Java 21+)">
@@ -50,12 +50,12 @@
               <th>Checksum</th>
           </tr>
           <tr>
-              <td><a href="https://github.com/Breaking-IT/breaktest/releases/download/&release;/breaktest-&release;.tgz">breaktest-&release;.tgz</a></td>
-              <td><a href="https://github.com/Breaking-IT/breaktest/releases/download/&release;/breaktest-&release;.tgz.sha512">sha512</a></td>
+              <td><a href="https://github.com/Breaking-IT/breaktest-jmeter/releases/download/&release;/breaktest-&release;.tgz">breaktest-&release;.tgz</a></td>
+              <td><a href="https://github.com/Breaking-IT/breaktest-jmeter/releases/download/&release;/breaktest-&release;.tgz.sha512">sha512</a></td>
           </tr>
           <tr>
-              <td><a href="https://github.com/Breaking-IT/breaktest/releases/download/&release;/breaktest-&release;.zip">breaktest-&release;.zip</a></td>
-              <td><a href="https://github.com/Breaking-IT/breaktest/releases/download/&release;/breaktest-&release;.zip.sha512">sha512</a></td>
+              <td><a href="https://github.com/Breaking-IT/breaktest-jmeter/releases/download/&release;/breaktest-&release;.zip">breaktest-&release;.zip</a></td>
+              <td><a href="https://github.com/Breaking-IT/breaktest-jmeter/releases/download/&release;/breaktest-&release;.zip.sha512">sha512</a></td>
           </tr>
         </table>
       </subsection>
@@ -66,12 +66,12 @@
               <th>Checksum</th>
           </tr>
           <tr>
-              <td><a href="https://github.com/Breaking-IT/breaktest/releases/download/&release;/breaktest-&release;_src.tgz">breaktest-&release;_src.tgz</a></td>
-              <td><a href="https://github.com/Breaking-IT/breaktest/releases/download/&release;/breaktest-&release;_src.tgz.sha512">sha512</a></td>
+              <td><a href="https://github.com/Breaking-IT/breaktest-jmeter/releases/download/&release;/breaktest-&release;_src.tgz">breaktest-&release;_src.tgz</a></td>
+              <td><a href="https://github.com/Breaking-IT/breaktest-jmeter/releases/download/&release;/breaktest-&release;_src.tgz.sha512">sha512</a></td>
           </tr>
           <tr>
-              <td><a href="https://github.com/Breaking-IT/breaktest/releases/download/&release;/breaktest-&release;_src.zip">breaktest-&release;_src.zip</a></td>
-              <td><a href="https://github.com/Breaking-IT/breaktest/releases/download/&release;/breaktest-&release;_src.zip.sha512">sha512</a></td>
+              <td><a href="https://github.com/Breaking-IT/breaktest-jmeter/releases/download/&release;/breaktest-&release;_src.zip">breaktest-&release;_src.zip</a></td>
+              <td><a href="https://github.com/Breaking-IT/breaktest-jmeter/releases/download/&release;/breaktest-&release;_src.zip.sha512">sha512</a></td>
           </tr>
         </table>
       </subsection>
