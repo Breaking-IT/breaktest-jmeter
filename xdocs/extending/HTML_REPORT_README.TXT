@@ -13,9 +13,6 @@ I - Default template directory content :
 -/content
 	-/css
 		- dashboard.css : style sheet for tables in index page 
-		- jquery-ui.css : version 1.11.4
-		- jquery-ui.structure.css : version 1.11.4
-		- jquery-ui.theme.css : version 1.11.4
 		- legends.css : style sheet for graph legends
 		- theme.blue.css : blue theme for tablesorter plugin
 	-/js
@@ -28,7 +25,6 @@ I - Default template directory content :
 		- jquery.flot.axislabels.js : version 2.0.1 , to display labels on graph axes 
 		- jquery.numberformatter-1.2.3.min.js :  1.2.4 , to format timestamp in UI
 		- jquery.tablesorter.min.js : to allow column sorting in tables
-		- jquery-ui.js : version 1.11.4
 	-/pages
 		- OverTime.hmtl.fmkr : templated html page for over time graphs
 		- ResponseTimes.html.fmkr : templated html page for response time graphs
