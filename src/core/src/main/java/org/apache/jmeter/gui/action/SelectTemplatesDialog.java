@@ -192,7 +192,10 @@ public class SelectTemplatesDialog extends JDialog implements ChangeListener, Ac
                     return;
                 }
             }
-            Load.loadProjectFile(actionEvent, templateFile, !isTestPlan, false);
+            Load.loadProjectFile(actionEvent, templateFile, !isTestPlan,
+                    temporaryGeneratedFile == null ? Load.Source.TEMPLATE : Load.Source.GENERATED_TEMPLATE);
+            // The background loader owns the generated file until it finishes reading it.
+            temporaryGeneratedFile = null;
             this.dispose();
         } finally {
             if (temporaryGeneratedFile != null && !temporaryGeneratedFile.delete()) {
@@ -217,7 +220,7 @@ public class SelectTemplatesDialog extends JDialog implements ChangeListener, Ac
                     JOptionPane.QUESTION_MESSAGE);
             if (response == JOptionPane.YES_OPTION) {
                 ActionRouter.getInstance().doActionNow(new ActionEvent(actionEvent.getSource(), actionEvent.getID(), ActionNames.SAVE));
-                return true;
+                return !guiPackage.isDirty();
             }
             if (response == JOptionPane.CLOSED_OPTION || response == JOptionPane.CANCEL_OPTION) {
                 return false; // Don't clear the plan
