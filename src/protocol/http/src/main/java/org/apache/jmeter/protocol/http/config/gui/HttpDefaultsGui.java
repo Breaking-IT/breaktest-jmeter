@@ -299,6 +299,7 @@ public class HttpDefaultsGui extends AbstractConfigGui {
         http3Upgrade.addActionListener(event -> saveHttp3Upgrade = true);
         httpProtocol.addActionListener(event -> {
             http2Coalescing.setEnabled(StringUtilities.isBlank(selectedHttpProtocol())
+                    || HTTPSamplerBase.HTTP_PROTOCOL_NEGOTIATE.equals(selectedHttpProtocol())
                     || HTTPSamplerBase.HTTP_PROTOCOL_HTTP_2.equals(selectedHttpProtocol()));
             http3Upgrade.setEnabled(StringUtilities.isBlank(selectedHttpProtocol()));
             if (!configuring && HTTPSamplerBase.HTTP_PROTOCOL_HTTP_1_1.equals(selectedHttpProtocol())

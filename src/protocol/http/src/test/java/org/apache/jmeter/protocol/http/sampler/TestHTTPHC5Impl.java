@@ -605,6 +605,7 @@ public class TestHTTPHC5Impl {
         assertArrayEquals(new String[] {
                 HTTPSamplerBase.HTTP_PROTOCOL_DEFAULT,
                 HTTPSamplerBase.HTTP_PROTOCOL_HTTP_1_1,
+                HTTPSamplerBase.HTTP_PROTOCOL_NEGOTIATE,
                 HTTPSamplerBase.HTTP_PROTOCOL_HTTP_2,
                 HTTPSamplerBase.HTTP_PROTOCOL_HTTP_3
         }, HTTPSamplerBase.getHttpProtocolList());
@@ -1483,7 +1484,7 @@ public class TestHTTPHC5Impl {
 
     static Stream<Arguments> bodylessRequests() {
         return Stream.of("classic", "http2", "jdk").flatMap(client ->
-                Stream.of("GET", "HEAD", "OPTIONS", "DELETE", "POST", "PUT", "PATCH").flatMap(method ->
+                Stream.of("GET", "HEAD", "OPTIONS", "DELETE", "POST", "PUT", "PATCH", "QUERY").flatMap(method ->
                         Stream.of("empty", "raw", "disabled", "disabledRaw", "explicitHeader")
                                 .map(body -> Arguments.of(client, method, body))));
     }
@@ -1510,7 +1511,7 @@ public class TestHTTPHC5Impl {
         if (client.equals("jdk")) {
             assertTrue(length == null || length.equals("0"), "Unexpected Content-Length: " + length);
         } else {
-            boolean anticipatesBody = List.of("POST", "PUT", "PATCH").contains(method);
+            boolean anticipatesBody = List.of("POST", "PUT", "PATCH", "QUERY").contains(method);
             assertEquals(anticipatesBody ? "0" : null, length);
         }
         if (explicitHeader) {
@@ -1522,7 +1523,7 @@ public class TestHTTPHC5Impl {
 
     static Stream<Arguments> configuredBodies() {
         return Stream.of("classic", "http2", "jdk").flatMap(client ->
-                Stream.of("DELETE", "POST", "PUT", "PATCH").flatMap(method ->
+                Stream.of("DELETE", "POST", "PUT", "PATCH", "QUERY").flatMap(method ->
                         Stream.of("form", "raw", "multipart")
                                 .filter(body -> !client.equals("jdk") || !body.equals("multipart"))
                                 .map(body -> Arguments.of(client, method, body))));
@@ -1566,7 +1567,7 @@ public class TestHTTPHC5Impl {
 
     static Stream<Arguments> fileBodies() {
         return Stream.of("classic", "http2", "jdk").flatMap(client ->
-                Stream.of("GET", "DELETE", "POST", "PUT", "PATCH").flatMap(method ->
+                Stream.of("GET", "DELETE", "POST", "PUT", "PATCH", "QUERY").flatMap(method ->
                         Stream.of("file", "disabled", "disabledRaw", "emptyFileWithDisabled")
                                 .map(body -> Arguments.of(client, method, body))));
     }

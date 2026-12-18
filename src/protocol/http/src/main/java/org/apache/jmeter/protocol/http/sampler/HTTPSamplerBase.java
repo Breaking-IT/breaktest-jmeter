@@ -209,6 +209,9 @@ public abstract class HTTPSamplerBase extends AbstractSampler
 
     public static final String HTTP_PROTOCOL_HTTP_2 = "HTTP/2"; // $NON-NLS-1$
 
+    /** Negotiate HTTP/2 or HTTP/1.1 without opting into HTTP/3 discovery. */
+    public static final String HTTP_PROTOCOL_NEGOTIATE = "HTTP/2 or HTTP/1.1"; // $NON-NLS-1$
+
     private static final String HTTP_PROTOCOL_HTTP_2_SPACE_LEGACY = "HTTP 2.0"; // $NON-NLS-1$
 
     private static final String HTTP_PROTOCOL_HTTP_2_DOT_LEGACY = "HTTP/2.0"; // $NON-NLS-1$
@@ -333,7 +336,8 @@ public abstract class HTTPSamplerBase extends AbstractSampler
             HTTPConstants.UNLOCK,
             HTTPConstants.REPORT,
             HTTPConstants.MKCALENDAR,
-            HTTPConstants.SEARCH
+            HTTPConstants.SEARCH,
+            HTTPConstants.QUERY
         ));
         String userDefinedMethods = JMeterUtils.getPropDefault(
                 "httpsampler.user_defined_methods", "");
@@ -478,7 +482,8 @@ public abstract class HTTPSamplerBase extends AbstractSampler
     }
 
     public static String[] getHttpProtocolList() {
-        return new String[] {HTTP_PROTOCOL_DEFAULT, HTTP_PROTOCOL_HTTP_1_1, HTTP_PROTOCOL_HTTP_2, HTTP_PROTOCOL_HTTP_3};
+        return new String[] {HTTP_PROTOCOL_DEFAULT, HTTP_PROTOCOL_HTTP_1_1,
+                HTTP_PROTOCOL_NEGOTIATE, HTTP_PROTOCOL_HTTP_2, HTTP_PROTOCOL_HTTP_3};
     }
 
     /**

@@ -84,7 +84,17 @@ class TestBug60842HtmlParser {
                         new String[] { "<applet codebase='/some/path' code='Application.class' archive='app.jar' />",
                                 "http://example.org/some/path/app.jar" },
                         new String[] { "<embed src=''/>", "" },
-                        new String[] { "<embed src='  '/>", "" });
+                        new String[] { "<embed src='  '/>", "" },
+                        // https://github.com/apache/jmeter/issues/6433: browsers treat '\' as '/' in http(s) paths
+                        new String[] { "<script src='https://example.org/js/jquery_v3_4_1\\jquery-3.4.1.min.js'></script>",
+                                "https://example.org/js/jquery_v3_4_1/jquery-3.4.1.min.js" },
+                        new String[] { "<img src='images\\logo.png'/>",
+                                "http://example.org/images/logo.png" },
+                        new String[] { "<img src='\\images\\logo.png'/>",
+                                "http://example.org/images/logo.png" },
+                        // Only normalize path separators. A '\' in the query is URI-encoded.
+                        new String[] { "<img src='images\\logo.png?dir=a\\b'/>",
+                                "http://example.org/images/logo.png?dir=a%5Cb" });
         List<Arguments> result = new ArrayList<>();
         for (HTMLParser parserToTest : Arrays.asList(new LagartoBasedHtmlParser(), new JsoupBasedHtmlParser())) {
             for (String[] data : snippets) {

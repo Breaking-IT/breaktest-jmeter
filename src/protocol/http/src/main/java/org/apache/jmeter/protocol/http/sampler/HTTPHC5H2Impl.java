@@ -1621,6 +1621,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
     private static boolean methodAnticipatesContent(String method) {
         return HTTPConstants.POST.equalsIgnoreCase(method)
                 || HTTPConstants.PUT.equalsIgnoreCase(method)
+                || HTTPConstants.QUERY.equalsIgnoreCase(method)
                 || HTTPConstants.PATCH.equalsIgnoreCase(method);
     }
 
