@@ -653,6 +653,37 @@ class HarPredefinedCorrelationTest extends JMeterTestCase {
     }
 
     @Test
+    void reusesFirstJsonExtractorForEachDistinctRecordedValue() {
+        Rule rule = new Rule("case", "Custom", "Case", "case.id", ExtractorType.JSON_PATH,
+                ResponseField.BODY, "$.case._id", "", 1, 5, "", false, false, true);
+        List<HarEntry> entries = new ArrayList<>();
+        for (String id : List.of("55422", "55422", "55423", "55422", "55424")) {
+            int index = entries.size();
+            HarEntry source = entry(index, index * 100, "GET", "https://example.test/context");
+            source.setResponseContentText("{\"case\":{\"_id\":" + id + "}}");
+            entries.add(source);
+            HarEntry target = entry(index + 1, (index + 1) * 100, "GET",
+                    "https://example.test/use" + index + "?id=" + id);
+            target.getQueryString().add(new NameValue("id", id));
+            entries.add(target);
+        }
+
+        List<HarPredefinedCorrelation> correlations = HarPredefinedCorrelation.find(entries, List.of(rule));
+        assertEquals(List.of(0, 4, 8),
+                correlations.stream().map(HarPredefinedCorrelation::getSourceEntryIndex).toList());
+        HarImportOptions options = new HarImportOptions();
+        options.setPredefinedCorrelations(correlations);
+        HashTree tree = new HarConverter(entries, options, "cases.har", "md5").convert(Set.of("example.test"));
+        assertEquals(List.of("case.id", "case.id_2", "case.id_3"),
+                collect(tree, JSONPostProcessor.class).stream().map(JSONPostProcessor::getRefNames).toList());
+        assertEquals("${case.id}", queryValue(tree, "/use0", "id"));
+        assertEquals("${case.id}", queryValue(tree, "/use2", "id"));
+        assertEquals("${case.id_2}", queryValue(tree, "/use4", "id"));
+        assertEquals("${case.id}", queryValue(tree, "/use6", "id"));
+        assertEquals("${case.id_3}", queryValue(tree, "/use8", "id"));
+    }
+
+    @Test
     void namesEveryExtractionOfARuleSeparately() {
         // An OAuth login hands out a new state at each hop, so one rule matches several responses
         // with different values. Sharing one variable made every extractor overwrite the previous.

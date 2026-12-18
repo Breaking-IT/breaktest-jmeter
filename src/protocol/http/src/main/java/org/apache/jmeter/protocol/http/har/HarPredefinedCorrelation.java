@@ -424,7 +424,7 @@ final class HarPredefinedCorrelation {
             progress.accept((int) (99L * (sourcePosition + 1) / selected.size()));
         }
         checkCancelled();
-        List<HarPredefinedCorrelation> result = build(keepNearestSource(candidates), rules);
+        List<HarPredefinedCorrelation> result = build(selectSources(candidates), rules);
         checkCancelled();
         progress.accept(100);
         return result;
@@ -471,35 +471,32 @@ final class HarPredefinedCorrelation {
         }
     }
 
+    private record RuleValue(Rule rule, String value) {
+    }
+
     /**
-     * Keeps one candidate per replaced value. The same value is often extractable from several
-     * responses - a redirect header, the page that embeds it, a later page that repeats it - and
-     * replacing it more than once would leave the request pointing at whichever extractor was
-     * applied last. The extraction closest before the request that uses it wins, because it is the
-     * one guaranteed to still hold that value when the request runs.
+     * The nearest match decides which rule supplies each replacement. Within that rule,
+     * reuse the first extraction of each distinct value. Its replacements already cover
+     * all later requests, including those after another response repeats the value.
      */
-    private static List<Candidate> keepNearestSource(List<Candidate> candidates) {
-        Map<String, Integer> nearestCandidateByReplacement = new LinkedHashMap<>();
-        for (int i = 0; i < candidates.size(); i++) {
+    private static List<Candidate> selectSources(List<Candidate> candidates) {
+        Map<RuleValue, Candidate> firstSources = new LinkedHashMap<>();
+        Map<String, Candidate> nearest = new LinkedHashMap<>();
+        for (Candidate candidate : candidates) {
             checkCancelled();
-            Candidate candidate = candidates.get(i);
+            firstSources.putIfAbsent(candidate.ruleValue(), candidate);
             for (Replacement replacement : candidate.replacements()) {
-                String key = replacementKey(replacement);
-                Integer previous = nearestCandidateByReplacement.get(key);
-                if (previous == null
-                        || candidates.get(previous).sourcePosition() < candidate.sourcePosition()) {
-                    nearestCandidateByReplacement.put(key, i);
-                }
+                nearest.merge(replacementKey(replacement), candidate,
+                        (previous, current) -> previous.sourcePosition() < current.sourcePosition()
+                                ? current : previous);
             }
         }
         List<Candidate> kept = new ArrayList<>();
-        for (int i = 0; i < candidates.size(); i++) {
+        for (Map.Entry<RuleValue, Candidate> entry : firstSources.entrySet()) {
             checkCancelled();
-            Candidate candidate = candidates.get(i);
-            int candidateIndex = i;
+            Candidate candidate = entry.getValue();
             List<Replacement> replacements = candidate.replacements().stream()
-                    .filter(replacement -> nearestCandidateByReplacement
-                            .get(replacementKey(replacement)) == candidateIndex)
+                    .filter(replacement -> entry.getKey().equals(nearest.get(replacementKey(replacement)).ruleValue()))
                     .toList();
             if (!replacements.isEmpty()) {
                 kept.add(new Candidate(candidate.rule(), candidate.sourcePosition(),
@@ -548,6 +545,9 @@ final class HarPredefinedCorrelation {
 
     private record Candidate(Rule rule, int sourcePosition, HarEntry source,
             ExtractedValue extractedValue, List<Replacement> replacements) {
+        RuleValue ruleValue() {
+            return new RuleValue(rule, extractedValue.value());
+        }
     }
 
     private static CandidateMatch findMatchingCandidate(
