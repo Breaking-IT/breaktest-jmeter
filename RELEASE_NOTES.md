@@ -13,6 +13,16 @@ CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 -->
 
+# BreakTest 2026.12.18 — HTTP protocol selection and security updates
+
+- Choose HTTP/2 preferred to allow HTTP/1.1 fallback without upgrading to HTTP/3, or HTTP/2 strict to require HTTP/2. Existing plans keep their saved protocol settings. This release also improves JMeter 6 compatibility, cURL imports and QUERY request bodies. ([#303](https://github.com/Breaking-IT/breaktest-jmeter/pull/303))
+- Auto-correlation reuses extractors for repeated values. Extraction handles more edge cases, and CSV results retain the first non-empty assertion failure message. ([#300](https://github.com/Breaking-IT/breaktest-jmeter/pull/300), [#301](https://github.com/Breaking-IT/breaktest-jmeter/pull/301))
+- Loading a template protects the open plan. Exported test fragments keep their names. ([#302](https://github.com/Breaking-IT/breaktest-jmeter/pull/302))
+- Updates Jackson to 2.23.1, Apache Batik to 1.20 and Netty to 4.2.22.Final. Generated HTML reports no longer bundle jQuery UI or Bootstrap JavaScript. Regenerate existing reports to replace the older scripts. ([#304](https://github.com/Breaking-IT/breaktest-jmeter/pull/304), [#306](https://github.com/Breaking-IT/breaktest-jmeter/pull/306))
+- Restores dependency monitoring, adds JavaScript scanning for report templates and updates WireMock and Handlebars core in the test suite. ([#305](https://github.com/Breaking-IT/breaktest-jmeter/pull/305), [#307](https://github.com/Breaking-IT/breaktest-jmeter/pull/307))
+
+[Full changelog since 2026.12.16](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.12.16...2026.12.18)
+
 # BreakTest 2026.12.16 — Updates from the renamed repository
 
 The GUI now checks Breaking-IT/breaktest-jmeter for new releases. The Help menu, documentation, and download links point to the same repository. ([#299](https://github.com/Breaking-IT/breaktest-jmeter/pull/299))

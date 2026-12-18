@@ -24,6 +24,16 @@
 <body>
 <section name="Release Notes">
 
+<h1>BreakTest 2026.12.18 — HTTP protocol selection and security updates</h1>
+<ul>
+  <li>Choose HTTP/2 preferred to allow HTTP/1.1 fallback without upgrading to HTTP/3, or HTTP/2 strict to require HTTP/2. Existing plans keep their saved protocol settings. This release also improves JMeter 6 compatibility, cURL imports and QUERY request bodies. (<a href="https://github.com/Breaking-IT/breaktest-jmeter/pull/303">#303</a>)</li>
+  <li>Auto-correlation reuses extractors for repeated values. Extraction handles more edge cases, and CSV results retain the first non-empty assertion failure message. (<a href="https://github.com/Breaking-IT/breaktest-jmeter/pull/300">#300</a>, <a href="https://github.com/Breaking-IT/breaktest-jmeter/pull/301">#301</a>)</li>
+  <li>Loading a template protects the open plan. Exported test fragments keep their names. (<a href="https://github.com/Breaking-IT/breaktest-jmeter/pull/302">#302</a>)</li>
+  <li>Updates Jackson to 2.23.1, Apache Batik to 1.20 and Netty to 4.2.22.Final. Generated HTML reports no longer bundle jQuery UI or Bootstrap JavaScript. Regenerate existing reports to replace the older scripts. (<a href="https://github.com/Breaking-IT/breaktest-jmeter/pull/304">#304</a>, <a href="https://github.com/Breaking-IT/breaktest-jmeter/pull/306">#306</a>)</li>
+  <li>Restores dependency monitoring, adds JavaScript scanning for report templates and updates WireMock and Handlebars core in the test suite. (<a href="https://github.com/Breaking-IT/breaktest-jmeter/pull/305">#305</a>, <a href="https://github.com/Breaking-IT/breaktest-jmeter/pull/307">#307</a>)</li>
+</ul>
+<p><a href="https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.12.16...2026.12.18">Full changelog since 2026.12.16</a></p>
+
 <h1>BreakTest 2026.12.16 — Updates from the renamed repository</h1>
 <p>The GUI now checks Breaking-IT/breaktest-jmeter for new releases. The Help menu, documentation, and download links point to the same repository. (<a href="https://github.com/Breaking-IT/breaktest-jmeter/pull/299">#299</a>)</p>
 <p>Install this version to keep receiving updates after the repository move. If an older installation cannot find this release, download the binary archive from the new releases page and extract it into a fresh directory.</p>
