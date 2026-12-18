@@ -1591,11 +1591,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         return result;
     }
 
-    /**
-     * Adds the optional HTTP semantic length after protocol negotiation. HttpCore's
-     * HTTP/2 processor intentionally omits it because DATA frames provide framing,
-     * while RFC 9110 recommends a known length for content-bearing methods.
-     */
+    // HTTP/2 DATA frames provide framing, but RFC 9110 recommends sending known content lengths.
     static void setContentLengthForHttp2(
             HttpRequest request, EntityDetails entity, HttpContext context) {
         ProtocolVersion protocolVersion = context.getProtocolVersion();
