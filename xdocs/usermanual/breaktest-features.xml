@@ -25,7 +25,7 @@
 <section name="BreakTest Features And Differences">
 <p>
 This is the BreakTest manual. It documents the features and behavioral changes
-that are specific to BreakTest 2026.12.16. For the inherited JMeter-compatible
+that are specific to BreakTest 2026.12.18. For the inherited JMeter-compatible
 test-plan model, use the official Apache JMeter documentation.
 </p>
 
@@ -57,7 +57,12 @@ handling and multipart body options remain on individual samplers.
 
 <h2>Automatic HTTPS Protocol Selection</h2>
 <p>
-With a blank HTTP protocol on Java 27 or later, HTTPS requests start over TCP and negotiate
+Choose <code>HTTP/2 preferred</code> to negotiate HTTP/2 or HTTP/1.1 over TLS without
+HTTP/3 discovery. Plain HTTP uses the HTTP/1.1 path. Choose <code>HTTP/2 strict</code>
+to require HTTP/2. Existing plans retain their saved protocol values.
+</p>
+<p>
+With <code>Default</code> (a blank HTTP protocol) on Java 27 or later, HTTPS requests start over TCP and negotiate
 HTTP/2 through TLS ALPN, falling back to HTTP/1.1. A same-host, same-port Alt-Svc advertisement enables HTTP/3
 for subsequent requests through the same virtual user's client, including parallel requests.
 Without an advertisement, requests continue over TCP. Explicit HTTP/1.1 and HTTP/2 selections
