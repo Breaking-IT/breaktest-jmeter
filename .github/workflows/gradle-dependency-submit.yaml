@@ -5,14 +5,18 @@ name: Dependency Submission
 on:
   push:
     branches:
-      - master
+      - main
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
 
 # Declare default permissions as read-only.
-permissions: read-all
+permissions:
+  contents: read
 
 jobs:
   dependency-submission:
-    if: github.repository == 'apache/jmeter'
+    if: github.repository == 'Breaking-IT/breaktest-jmeter' && github.ref == 'refs/heads/main'
     name: Submit dependencies
     runs-on: ubuntu-latest
     permissions:
@@ -30,3 +34,17 @@ jobs:
         server-id: central
     - name: Generate and submit dependency graph
       uses: gradle/actions/dependency-submission@0723195856401067f7a2779048b490ace7a47d7c # v5
+
+  report-scripts:
+    if: github.repository == 'Breaking-IT/breaktest-jmeter' && github.ref == 'refs/heads/main'
+    name: Scan bundled report JavaScript
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout sources
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      with:
+        persist-credentials: false
+    - name: Install pinned scanner
+      run: npm ci --ignore-scripts --prefix .github/report-scan
+    - name: Check vendored scripts against Retire.js advisories
+      run: .github/report-scan/node_modules/.bin/retire --path bin/report-template
