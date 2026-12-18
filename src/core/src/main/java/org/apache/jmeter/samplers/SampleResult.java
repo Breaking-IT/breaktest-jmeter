@@ -1925,12 +1925,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
         this.ignore = true;
     }
 
-    /**
-     * Some assertions, such as the JSON Assertion, set an empty failure message when they pass,
-     * so empty messages are skipped like {@code null} ones.
-     *
-     * @return String first non-empty assertion failure message, or {@code null} if there is none
-     */
+    /** @return the first non-empty assertion failure message, or {@code null} if there is none */
     public String getFirstAssertionFailureMessage() {
         AssertionResult[] results = getAssertionResults();
 
