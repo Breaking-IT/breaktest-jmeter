@@ -111,9 +111,11 @@ public final class HTTPSamplerFactory {
     // package-private so tests can exercise the opt-out path. The HTTP/3 upgrade preference does
     // not matter here: HTTP/3 is only reached from an https origin's Alt-Svc advertisement.
     static boolean usesHttp11ForCleartext(String impl, HTTPSamplerBase base, URL url, boolean enabled) {
-        return enabled
-                && HTTPConstants.PROTOCOL_HTTP.equalsIgnoreCase(url.getProtocol())
-                && StringUtilities.isBlank(base.getHttpProtocol())
+        if (!enabled || !HTTPConstants.PROTOCOL_HTTP.equalsIgnoreCase(url.getProtocol())) {
+            return false;
+        }
+        String protocol = base.getHttpProtocol();
+        return (StringUtilities.isBlank(protocol) || HTTPSamplerBase.HTTP_PROTOCOL_NEGOTIATE.equals(protocol))
                 && (StringUtilities.isBlank(impl) || isKnownImplementation(impl));
     }
 

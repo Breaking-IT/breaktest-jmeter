@@ -27,7 +27,9 @@ import java.util.List;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTabbedPane;
@@ -611,6 +613,22 @@ public class UrlConfigGui extends JPanel implements org.apache.jmeter.gui.util.R
 
     private static boolean isSent(HTTPArgument argument) {
         return argument.isEnabled() && StringUtilities.isNotEmpty(argument.getName());
+    }
+
+    /** Keep the persisted protocol values separate from the labels shown in both HTTP editors. */
+    public static JComboBox<String> createHttpProtocolSelector() {
+        JComboBox<String> selector = new JComboBox<>(HTTPSamplerBase.getHttpProtocolList());
+        DefaultListCellRenderer renderer = new DefaultListCellRenderer();
+        selector.setRenderer((list, value, index, selected, focused) -> {
+            String label = switch (value) {
+                case HTTPSamplerBase.HTTP_PROTOCOL_DEFAULT -> JMeterUtils.getResString("http_wire_protocol_default");
+                case HTTPSamplerBase.HTTP_PROTOCOL_NEGOTIATE -> JMeterUtils.getResString("http_wire_protocol_preferred");
+                case HTTPSamplerBase.HTTP_PROTOCOL_HTTP_2 -> JMeterUtils.getResString("http_wire_protocol_strict");
+                case null, default -> value;
+            };
+            return renderer.getListCellRendererComponent(list, label, index, selected, focused);
+        });
+        return selector;
     }
 
     private static JPanel createSidePanel() {

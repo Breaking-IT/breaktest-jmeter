@@ -96,7 +96,7 @@ public class HttpDefaultsGui extends AbstractConfigGui {
     private JTextField proxyPort;
     private JTextField proxyUser;
     private JPasswordField proxyPass;
-    private final JComboBox<String> httpProtocol = new JComboBox<>(HTTPSamplerBase.getHttpProtocolList());
+    private final JComboBox<String> httpProtocol = UrlConfigGui.createHttpProtocolSelector();
     private final JCheckBox http3Upgrade = new JCheckBox(JMeterUtils.getResString("http_defaults_http3_upgrade"), true);
     private final JCheckBox http2Coalescing = new JCheckBox(
             JMeterUtils.getResString("http_defaults_http2_coalescing"), true);
@@ -299,6 +299,7 @@ public class HttpDefaultsGui extends AbstractConfigGui {
         http3Upgrade.addActionListener(event -> saveHttp3Upgrade = true);
         httpProtocol.addActionListener(event -> {
             http2Coalescing.setEnabled(StringUtilities.isBlank(selectedHttpProtocol())
+                    || HTTPSamplerBase.HTTP_PROTOCOL_NEGOTIATE.equals(selectedHttpProtocol())
                     || HTTPSamplerBase.HTTP_PROTOCOL_HTTP_2.equals(selectedHttpProtocol()));
             http3Upgrade.setEnabled(StringUtilities.isBlank(selectedHttpProtocol()));
             if (!configuring && HTTPSamplerBase.HTTP_PROTOCOL_HTTP_1_1.equals(selectedHttpProtocol())

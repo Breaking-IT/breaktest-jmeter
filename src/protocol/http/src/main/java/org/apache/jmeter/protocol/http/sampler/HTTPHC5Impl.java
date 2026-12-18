@@ -1230,6 +1230,7 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
                 httpRequest instanceof HttpDelete ||
                 HTTPConstants.POST.equals(method) ||
                 HTTPConstants.PUT.equals(method) ||
+                HTTPConstants.QUERY.equals(method) ||
                 HTTPConstants.PATCH.equals(method);
     }
 

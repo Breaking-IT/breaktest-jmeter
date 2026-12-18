@@ -792,6 +792,7 @@ final class HTTPJavaHttp3Impl extends HTTPHCAbstractImpl {
             boolean hasContentTypeHeader, HTTPSampleResult res) throws IOException {
         boolean bodyCapableMethod = HTTPConstants.POST.equals(method)
                 || HTTPConstants.PUT.equals(method)
+                || HTTPConstants.QUERY.equals(method)
                 || HTTPConstants.PATCH.equals(method)
                 || HTTPConstants.DELETE.equals(method);
         boolean sendBodyDespiteMethod = !areFollowingRedirect
