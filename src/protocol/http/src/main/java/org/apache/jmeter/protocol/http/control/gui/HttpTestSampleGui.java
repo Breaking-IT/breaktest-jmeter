@@ -130,7 +130,7 @@ public class HttpTestSampleGui extends AbstractSamplerGui {
     private JTextField proxyPort;
     private JTextField proxyUser;
     private JPasswordField proxyPass;
-    private final JComboBox<String> httpProtocol = new JComboBox<>(HTTPSamplerBase.getHttpProtocolList());
+    private final JComboBox<String> httpProtocol = UrlConfigGui.createHttpProtocolSelector();
     private JTextField connectTimeOut;
     private JTextField responseTimeOut;
 
@@ -827,6 +827,7 @@ public class HttpTestSampleGui extends AbstractSamplerGui {
         urlConfigGui.clear();
         legacyStoreAsMD5 = null;
         legacyHttpProtocol = null;
+        httpProtocol.setSelectedItem(HTTPSamplerBase.HTTP_PROTOCOL_DEFAULT);
     }
 
     private void enableConcurrentDwn() {

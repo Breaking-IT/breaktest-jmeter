@@ -21,9 +21,12 @@ import java.awt.Component;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -125,6 +128,48 @@ public class TestHttpTestSampleGui implements JMeterSerialTest {
                 ResponseProcessingMode.FETCH_AND_DISCARD.getResourceKey(),
                 sampler.getString(HTTPSamplerBaseSchema.INSTANCE.getResponseProcessingMode()));
         Assertions.assertEquals(ResponseProcessingMode.FETCH_AND_DISCARD, sampler.getResponseProcessingMode());
+    }
+
+    @Test
+    public void protocolLabelsAreIndependentOfSavedValues() throws Exception {
+        Locale previous = JMeterUtils.getLocale();
+        try {
+            JMeterUtils.setLocale(Locale.ENGLISH);
+            checkProtocolLabelsAndValues();
+        } finally {
+            JMeterUtils.setLocale(previous != null ? previous : Locale.getDefault());
+        }
+    }
+
+    private void checkProtocolLabelsAndValues() throws Exception {
+        JComboBox<String> selector = httpProtocol();
+        String[] labels = {"Default", "HTTP/1.1", "HTTP/2 preferred", "HTTP/2 strict", "HTTP/3"};
+        String[] values = {"", "HTTP/1.1", "HTTP/2 or HTTP/1.1", "HTTP/2", "HTTP/3"};
+        Assertions.assertEquals(labels.length, selector.getItemCount());
+        JList<String> list = new JList<>();
+        HTTPSamplerBase sampler = (HTTPSamplerBase) gui.createTestElement();
+        for (int i = 0; i < labels.length; i++) {
+            selector.setSelectedIndex(i);
+            JLabel cell = (JLabel) selector.getRenderer().getListCellRendererComponent(
+                    list, selector.getItemAt(i), i, false, false);
+            Assertions.assertEquals(labels[i], cell.getText());
+            gui.modifyTestElement(sampler);
+            Assertions.assertEquals(values[i], sampler.getPropertyAsString(HTTPSamplerBase.HTTP_PROTOCOL));
+            gui.configure(sampler);
+            Assertions.assertEquals(i, selector.getSelectedIndex());
+        }
+        gui.clearGui();
+        Assertions.assertEquals(HTTPSamplerBase.HTTP_PROTOCOL_DEFAULT, selector.getSelectedItem());
+    }
+
+    @Test
+    public void legacyPreferredSpellingStillMeansStrictHttp2() throws Exception {
+        HTTPSamplerBase sampler = (HTTPSamplerBase) gui.createTestElement();
+        sampler.setProperty(HTTPSamplerBase.HTTP_PROTOCOL, "HTTP/2 preferred");
+        gui.configure(sampler);
+        Assertions.assertEquals(HTTPSamplerBase.HTTP_PROTOCOL_HTTP_2, httpProtocol().getSelectedItem());
+        gui.modifyTestElement(sampler);
+        Assertions.assertTrue(sampler.isHttp2Protocol());
     }
 
     @Test

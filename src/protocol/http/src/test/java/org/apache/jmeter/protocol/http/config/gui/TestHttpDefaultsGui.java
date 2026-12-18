@@ -101,6 +101,12 @@ public class TestHttpDefaultsGui {
         JComboBox<?> selector = (JComboBox<?>) protocols.get(gui);
         selector.setSelectedItem(HTTPSamplerBase.HTTP_PROTOCOL_HTTP_2);
         Assertions.assertFalse(upgrade.isEnabled());
+        selector.setSelectedItem(HTTPSamplerBase.HTTP_PROTOCOL_NEGOTIATE);
+        Assertions.assertFalse(upgrade.isEnabled());
+        gui.modifyTestElement(legacy);
+        Assertions.assertEquals("HTTP/2 or HTTP/1.1", legacy.getPropertyAsString(HTTPSamplerBase.HTTP_PROTOCOL));
+        gui.configure(legacy);
+        Assertions.assertEquals(HTTPSamplerBase.HTTP_PROTOCOL_NEGOTIATE, selector.getSelectedItem());
         selector.setSelectedItem(HTTPSamplerBase.HTTP_PROTOCOL_DEFAULT);
         Assertions.assertTrue(upgrade.isEnabled());
         upgrade.doClick();

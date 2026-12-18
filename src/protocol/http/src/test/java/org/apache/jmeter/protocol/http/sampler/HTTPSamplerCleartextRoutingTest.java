@@ -37,6 +37,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
@@ -95,6 +97,16 @@ class HTTPSamplerCleartextRoutingTest {
     }
 
     @Test
+    void preferredProtocolRoutesPerUrlAndRespectsOptOut() {
+        HTTPSamplerProxy preferred = sampler(HTTPSamplerBase.HTTP_PROTOCOL_NEGOTIATE);
+        assertTrue(routesToHttp11(preferred, HTTP_URL));
+        assertFalse(routesToHttp11(preferred, HTTPS_URL));
+        assertFalse(HTTPSamplerFactory.usesHttp11ForCleartext(
+                preferred.getImplementation(), preferred, HTTP_URL, false));
+        assertFalse(HTTPSamplerFactory.usesHttp11ForCleartext("NoSuchClient", preferred, HTTP_URL, true));
+    }
+
+    @Test
     void explicitHttpVersionKeepsItsImplementation() {
         assertFalse(routesToHttp11(sampler(HTTPSamplerBase.HTTP_PROTOCOL_HTTP_2), HTTP_URL));
         assertFalse(routesToHttp11(sampler(HTTPSamplerBase.HTTP_PROTOCOL_HTTP_3), HTTP_URL));
@@ -119,11 +131,12 @@ class HTTPSamplerCleartextRoutingTest {
         assertFalse(HTTPSamplerFactory.usesHttp11ForCleartext("NoSuchClient", sampler(""), HTTP_URL, true));
     }
 
-    @Test
-    void negotiatedCleartextSampleDoesNotStartAsyncClient() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {HTTPSamplerBase.HTTP_PROTOCOL_DEFAULT, HTTPSamplerBase.HTTP_PROTOCOL_NEGOTIATE})
+    void negotiatedCleartextSampleDoesNotStartAsyncClient(String protocol) throws Exception {
         WireMockServer server = new WireMockServer(WireMockExtension.loopbackConfig());
         server.start();
-        HTTPSamplerProxy sampler = sampler("");
+        HTTPSamplerProxy sampler = sampler(protocol);
         try {
             server.stubFor(WireMock.get(WireMock.urlEqualTo("/resource"))
                     .willReturn(WireMock.aResponse().withStatus(200).withBody("ok")));
