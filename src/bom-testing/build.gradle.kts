@@ -41,7 +41,10 @@ dependencies {
         // compilation classpath (e.g. it is used as a transitive by a third-party library)
         // then it should be declared as "api" here since we use useCompileClasspathVersions
         // to make runtime classpath consistent with the compile one.
-        api("org.wiremock:wiremock-jetty12:3.13.2")
+        api("org.wiremock:wiremock-jetty12:3.13.3")
+        // Patch FileTemplateLoader in core. WireMock 3 requires the original NumberHelper
+        // package in handlebars-helpers 4.3.1, which moved to helper.ext in 4.5.2.
+        api("com.github.jknack:handlebars:4.5.2")
         api("io.mockk:mockk:1.14.13")
         api("net.bytebuddy:byte-buddy:1.18.17")
         api("nl.jqno.equalsverifier:equalsverifier:4.5.2")
