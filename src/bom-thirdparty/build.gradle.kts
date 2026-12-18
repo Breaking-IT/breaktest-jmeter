@@ -29,7 +29,8 @@ dependencies {
     api(platform("com.helger.commons:ph-commons-bom:12.9.2"))
     api(platform("org.apache.groovy:groovy-bom:6.0.0"))
     api(platform("org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.11.0"))
-    api(platform("com.fasterxml.jackson:jackson-bom:2.22.4"))
+    api(platform("com.fasterxml.jackson:jackson-bom:2.23.1"))
+    api(platform("io.netty:netty-bom:4.2.22.Final"))
 
     constraints {
         // api means "the dependency is for both compilation and runtime"
@@ -134,6 +135,27 @@ dependencies {
         api("org.freemarker:freemarker:2.3.35")
         api("org.glassfish.jaxb:txw2:4.0.10")
         api("org.jdom:jdom:1.1.3")
+        // Keep the Batik modules pulled in by Lets-Plot aligned.
+        val batikVersion = "1.20"
+        api("org.apache.xmlgraphics:batik-anim:$batikVersion")
+        api("org.apache.xmlgraphics:batik-awt-util:$batikVersion")
+        api("org.apache.xmlgraphics:batik-bridge:$batikVersion")
+        api("org.apache.xmlgraphics:batik-codec:$batikVersion")
+        api("org.apache.xmlgraphics:batik-constants:$batikVersion")
+        api("org.apache.xmlgraphics:batik-css:$batikVersion")
+        api("org.apache.xmlgraphics:batik-dom:$batikVersion")
+        api("org.apache.xmlgraphics:batik-ext:$batikVersion")
+        api("org.apache.xmlgraphics:batik-gvt:$batikVersion")
+        api("org.apache.xmlgraphics:batik-i18n:$batikVersion")
+        api("org.apache.xmlgraphics:batik-parser:$batikVersion")
+        api("org.apache.xmlgraphics:batik-script:$batikVersion")
+        api("org.apache.xmlgraphics:batik-shared-resources:$batikVersion")
+        api("org.apache.xmlgraphics:batik-svg-dom:$batikVersion")
+        api("org.apache.xmlgraphics:batik-svggen:$batikVersion")
+        api("org.apache.xmlgraphics:batik-transcoder:$batikVersion")
+        api("org.apache.xmlgraphics:batik-util:$batikVersion")
+        api("org.apache.xmlgraphics:batik-xml:$batikVersion")
+
         api("org.jetbrains.lets-plot:lets-plot-batik:4.11.0")
         api("org.jetbrains.lets-plot:lets-plot-kotlin-jvm:4.15.0")
         api("org.jetbrains:annotations:26.1.0")
