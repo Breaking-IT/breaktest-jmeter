@@ -185,6 +185,12 @@ class HtmlReportGeneratorTest : JMeterTestCase() {
         assertFileExists(testDirectory, "content/js/graph.js")
         assertFileExists(testDirectory, "content/js/dashboard-commons.js")
         assertFileExists(testDirectory, "content/js/customGraph.js")
+        assertFileNotExists(testDirectory, "content/js/jquery-ui.min.js")
+        assertFileNotExists(testDirectory, "sbadmin2-1.0.7/bower_components/bootstrap/dist/js/bootstrap.min.js")
+        testDirectory.walkTopDown().filter { it.extension == "html" }.forEach { page ->
+            val html = page.readText()
+            assertFalse(html.contains("jquery-ui") || html.contains("bootstrap.min.js"), page.name)
+        }
 
         // Verify files are NOT at root level (catches the bug!)
         assertFileNotExists(testDirectory, "OverTime.html", "OverTime.html should NOT be at root level")

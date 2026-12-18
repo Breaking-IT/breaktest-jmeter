@@ -201,21 +201,60 @@ function isGraph(object){
     return object.data('plot') !== undefined;
 }
 
-// Collapse
-$(function() {
-        $('.collapse').on('shown.bs.collapse', function(){
-            collapse(this, false);
-        }).on('hidden.bs.collapse', function(){
-            collapse(this, true);
-        });
-});
+// Keep report controls local to their panel. Do not interpret links as selectors.
+function setPanelExpanded(panel, expanded) {
+    if (!panel) return;
+    var changed = panel.classList.contains('in') !== expanded;
+    panel.classList.toggle('in', expanded);
+    if (panel.classList.contains('navbar-collapse')) {
+        $('.navbar-toggle').attr('aria-expanded', expanded);
+    } else {
+        $(panel).closest('.panel').find('[data-toggle="collapse"]').attr('aria-expanded', expanded);
+        if (changed) collapse(panel, !expanded);
+    }
+}
 
 $(function() {
-    $(".glyphicon").mousedown( function(event){
-        var tmp = $('.in:not(ul)');
-        tmp.parent().parent().parent().find(".fa-chevron-up").removeClass("fa-chevron-down").addClass("fa-chevron-down");
-        tmp.removeClass("in");
-        tmp.addClass("out");
+    $('[data-toggle="collapse"]').on('click', function() {
+        var panel = this.classList.contains('navbar-toggle')
+            ? document.querySelector('.navbar-collapse')
+            : document.getElementById(this.getAttribute('href').slice(1));
+        if (panel) setPanelExpanded(panel, !panel.classList.contains('in'));
+    });
+
+    $('.glyphicon-resize-vertical').on('click', function() {
+        $('.portlet-content.in').each(function() {
+            setPanelExpanded(this, false);
+        });
+    });
+
+    function closeMenus() {
+        $('.btn-group.open').removeClass('open').find('[data-toggle="dropdown"]').attr('aria-expanded', false);
+    }
+
+    var buttons = $('[data-toggle="dropdown"]').attr('aria-expanded', false);
+    buttons.on('click', function(event) {
+        event.stopPropagation();
+        var group = $(this).closest('.btn-group');
+        var open = !group.hasClass('open');
+        closeMenus();
+        group.toggleClass('open', open);
+        $(this).attr('aria-expanded', open);
+    });
+    $(document).on('click', closeMenus);
+    $('.btn-group').on('keydown', function(event) {
+        var button = $(this).find('[data-toggle="dropdown"]');
+        if (event.key === 'Escape' && this.classList.contains('open')) {
+            closeMenus();
+            button.trigger('focus');
+        } else if (button.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+            event.preventDefault();
+            if (!this.classList.contains('open')) button.trigger('click');
+            var items = $(this).find('.dropdown-menu a');
+            var index = items.index(document.activeElement);
+            var next = event.key === 'ArrowDown' ? index + 1 : Math.max(0, index - 1);
+            items.eq(Math.min(next, items.length - 1)).trigger('focus');
+        }
     });
 });
 

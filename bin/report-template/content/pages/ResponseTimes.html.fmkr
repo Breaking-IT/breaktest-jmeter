@@ -30,10 +30,6 @@
     <!-- Custom Fonts -->
     <link href="../../sbadmin2-1.0.7/bower_components/font-awesome/css/font-awesome.min.css" rel="stylesheet" type="text/css">
 
-   <!-- JQuery UI style -->
-    <link href="../css/jquery-ui.min.css" rel="stylesheet">
-    <link href="../css/jquery-ui.structure.min.css" rel="stylesheet">
-    <link href="../css/jquery-ui.theme.min.css" rel="stylesheet">
 </head>
 
 <body>
@@ -76,20 +72,20 @@
 
                                     <ul class="nav nav-third-level in" id="submenu">
                                         <li>
-                                            <a href="ResponseTimes.html#responseTimePercentiles" onclick="$('#bodyResponseTimePercentiles').collapse('show');">
+                                            <a href="ResponseTimes.html#responseTimePercentiles" onclick="setPanelExpanded(document.getElementById('bodyResponseTimePercentiles'), true);">
                                                 Response Time Percentiles
                                             </a>
                                         </li>
                                         <li>
-                                            <a href="ResponseTimes.html#syntheticResponseTimeDistribution" onclick="$('#bodySyntheticResponseTimeDistribution').collapse('show');">
+                                            <a href="ResponseTimes.html#syntheticResponseTimeDistribution" onclick="setPanelExpanded(document.getElementById('bodySyntheticResponseTimeDistribution'), true);">
                                                 Response Time Overview
                                             </a>
                                         </li>
                                         <li>
-                                            <a href="ResponseTimes.html#timeVsThreads" onclick="$('#bodyTimeVsThreads').collapse('show');">Time Vs Threads</a>
+                                            <a href="ResponseTimes.html#timeVsThreads" onclick="setPanelExpanded(document.getElementById('bodyTimeVsThreads'), true);">Time Vs Threads</a>
                                         </li>
                                         <li>
-                                            <a href="ResponseTimes.html#responseTimeDistribution" onclick="$('#bodyResponseTimeDistribution').collapse('show');">
+                                            <a href="ResponseTimes.html#responseTimeDistribution" onclick="setPanelExpanded(document.getElementById('bodyResponseTimeDistribution'), true);">
                                                 Response Time Distribution
                                             </a>
                                         </li>
@@ -346,8 +342,6 @@
      <!-- jQuery -->
     <script src="../../sbadmin2-1.0.7/bower_components/jquery/dist/jquery.min.js"></script>
 
-    <!-- Bootstrap Core JavaScript -->
-    <script src="../../sbadmin2-1.0.7/bower_components/bootstrap/dist/js/bootstrap.min.js"></script>
 
     <!-- Metis Menu Plugin JavaScript -->
     <script src="../../sbadmin2-1.0.7/bower_components/metisMenu/dist/metisMenu.min.js"></script>
@@ -368,7 +362,6 @@
     <script src="../js/curvedLines.js"></script>
     <script src="../js/dashboard-commons.js"></script>
     <script src="../js/graph.js"></script>
-    <script src="../js/jquery-ui.min.js"></script>
     <script src="../../sbadmin2-1.0.7/bower_components/flot/jquery.flot.threshold.js"></script>
     <!-- Custom Theme JavaScript -->
     <script src="../../sbadmin2-1.0.7/dist/js/sb-admin-2.js"></script>
