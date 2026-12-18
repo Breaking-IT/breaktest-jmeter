@@ -19,9 +19,11 @@ package org.apache.jmeter.gui.action;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -31,6 +33,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.swing.JPopupMenu;
 import javax.swing.JTree;
@@ -73,6 +76,40 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 class LoadTest {
+
+    @Test
+    void templatesForgetThePreviousFileAndStayUnsaved(@TempDir Path dir) throws Exception {
+        var original = dir.resolve("existing.jmx").toFile();
+        var template = Files.createFile(dir.resolve("template.jmx")).toFile();
+        var generated = Files.createFile(dir.resolve("generated.output")).toFile();
+        var path = new AtomicReference<>(original.getAbsolutePath());
+        Load.Source.TEMPLATE.updateDestination(template, false, true, path::set);
+        assertNull(path.get());
+        assertEquals(ActionNames.SUB_TREE_MERGED, Load.loadAction(true, false, false));
+        Load.finishProjectLoadUi(template, null, Load.Source.TEMPLATE);
+        assertTrue(template.exists());
+
+        path.set(original.getAbsolutePath());
+        Load.Source.GENERATED_TEMPLATE.updateDestination(generated, false, true, path::set);
+        assertNull(path.get());
+        assertTrue(generated.exists());
+        Load.finishProjectLoadUi(generated, null, Load.Source.GENERATED_TEMPLATE);
+        assertFalse(generated.exists());
+    }
+
+    @Test
+    void openingSnapshotsTheWholePlanAndMergingKeepsItsDestination(@TempDir Path dir) {
+        var plan = dir.resolve("plan.jmx").toFile();
+        var path = new AtomicReference<String>();
+        Load.Source.FILE.updateDestination(plan, false, true, path::set);
+        assertEquals(ActionNames.ADD_ALL, Load.loadAction(true, false, true));
+        for (Load.Source source : Load.Source.values()) {
+            source.updateDestination(dir.resolve("other.jmx").toFile(), true, true, path::set);
+            assertEquals(plan.getAbsolutePath(), path.get());
+            assertEquals(ActionNames.SUB_TREE_MERGED, Load.loadAction(true, true, source == Load.Source.FILE));
+        }
+        assertEquals(ActionNames.SUB_TREE_LOADED, Load.loadAction(false, false, true));
+    }
 
     @ParameterizedTest
     @CsvSource({"0, false", "1, false", "1, true", "2, false", "2, true", "3, false", "3, true"})

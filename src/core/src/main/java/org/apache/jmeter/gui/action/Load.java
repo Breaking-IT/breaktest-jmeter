@@ -28,6 +28,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 
 import javax.swing.JFileChooser;
 import javax.swing.JOptionPane;
@@ -133,14 +134,29 @@ public class Load extends AbstractActionWithNoRunningTest {
      * @param setDetails if true, then set the file details (if not merging)
      */
     public static void loadProjectFile(final ActionEvent e, final File f, final boolean merging, final boolean setDetails) {
+        loadProjectFile(e, f, merging, setDetails ? Source.FILE : Source.TEMPLATE);
+    }
+
+    enum Source {
+        FILE, TEMPLATE, GENERATED_TEMPLATE;
+
+        void updateDestination(File file, boolean merging, boolean isTestPlan, Consumer<String> setPath) {
+            if (!merging && isTestPlan) {
+                // A template has no save destination, even when replacing an open file.
+                setPath.accept(this == FILE ? file.getAbsolutePath() : null);
+            }
+        }
+    }
+
+    static void loadProjectFile(ActionEvent e, File f, boolean merging, Source source) {
         ActionRouter.getInstance().doActionNow(new ActionEvent(e.getSource(), e.getID(), ActionNames.STOP_THREAD));
 
         final GuiPackage guiPackage = GuiPackage.getInstance();
         if (f != null) {
             if (canLoadInBackground(guiPackage)) {
-                loadProjectFileInBackground(e, f, merging, setDetails, guiPackage);
+                loadProjectFileInBackground(e, f, merging, source, guiPackage);
             } else {
-                loadProjectFileSynchronously(e, f, merging, setDetails, guiPackage);
+                loadProjectFileSynchronously(e, f, merging, source, guiPackage);
             }
         }
     }
@@ -155,20 +171,20 @@ public class Load extends AbstractActionWithNoRunningTest {
             final ActionEvent e,
             final File f,
             final boolean merging,
-            final boolean setDetails,
+            final Source source,
             final GuiPackage guiPackage) {
         guiPackage.getMainFrame().showLoadingOverlay("Loading JMX..."); // $NON-NLS-1$
         SwingWorker<HashTree, Void> worker = new SwingWorker<>() {
             @Override
             protected HashTree doInBackground() throws Exception {
-                prepareProjectLoad(f, merging, setDetails);
+                prepareProjectLoad(f, merging, source == Source.FILE);
                 return SaveService.loadTree(f);
             }
 
             @Override
             protected void done() {
                 try {
-                    finishProjectLoad(e, f, merging, setDetails, guiPackage, get());
+                    finishProjectLoad(e, f, merging, source, guiPackage, get());
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                     reportError("Loading interrupted. {}", ex, false);
@@ -179,7 +195,7 @@ public class Load extends AbstractActionWithNoRunningTest {
                 } catch (Exception ex) {
                     reportLoadFailure(ex);
                 } finally {
-                    finishProjectLoadUi(f, guiPackage);
+                    finishProjectLoadUi(f, guiPackage, source);
                     guiPackage.getMainFrame().hideLoadingOverlay();
                 }
             }
@@ -191,17 +207,17 @@ public class Load extends AbstractActionWithNoRunningTest {
             final ActionEvent e,
             final File f,
             final boolean merging,
-            final boolean setDetails,
+            final Source source,
             final GuiPackage guiPackage) {
         try {
-            prepareProjectLoad(f, merging, setDetails);
-            finishProjectLoad(e, f, merging, setDetails, guiPackage, SaveService.loadTree(f));
+            prepareProjectLoad(f, merging, source == Source.FILE);
+            finishProjectLoad(e, f, merging, source, guiPackage, SaveService.loadTree(f));
         } catch (NoClassDefFoundError ex) {
             reportLoadFailure(ex);
         } catch (Exception ex) {
             reportLoadFailure(ex);
         } finally {
-            finishProjectLoadUi(f, guiPackage);
+            finishProjectLoadUi(f, guiPackage, source);
         }
     }
 
@@ -222,7 +238,7 @@ public class Load extends AbstractActionWithNoRunningTest {
             final ActionEvent e,
             final File f,
             final boolean merging,
-            final boolean setDetails,
+            final Source source,
             final GuiPackage guiPackage,
             final HashTree loadedTree) throws Exception {
         // A plan merged into a plan organised in sections is organised the same way, so it merges into its sections
@@ -246,7 +262,8 @@ public class Load extends AbstractActionWithNoRunningTest {
             JMeterTreeNode openPlan = (JMeterTreeNode) ((JMeterTreeNode) guiPackage.getTreeModel().getRoot()).getChildAt(0);
             ScenarioPlanMigration.renameTestPlan(tree, openPlan.getName());
         }
-        final boolean isTestPlan = insertLoadedTree(e.getID(), tree, merging);
+        final boolean isTestPlan = insertLoadedTree(e.getID(), tree, merging, source == Source.FILE);
+        source.updateDestination(f, merging, isTestPlan, guiPackage::setTestPlanFile);
         if (normalize && !migrate) {
             guiPackage.setConvertedPlanUnsaved(true);
         }
@@ -266,17 +283,18 @@ public class Load extends AbstractActionWithNoRunningTest {
                     "Archive files", JOptionPane.WARNING_MESSAGE);
         }
 
-        // don't change name if merging
-        if (!merging && isTestPlan && setDetails) {
-            // TODO should setBaseForScript be called here rather than
-            // above?
-            guiPackage.setTestPlanFile(f.getAbsolutePath());
+        if (!merging && isTestPlan && source == Source.FILE) {
             scheduleBreakTestHarPreflight(f);
         }
     }
 
-    private static void finishProjectLoadUi(final File f, final GuiPackage guiPackage) {
-        FileDialoger.setLastJFCDirectory(f.getParentFile().getAbsolutePath());
+    static void finishProjectLoadUi(File f, GuiPackage guiPackage, Source source) {
+        if (source == Source.GENERATED_TEMPLATE && !f.delete()) {
+            log.warn("Could not delete generated template {}", f);
+        }
+        if (source == Source.FILE) {
+            FileDialoger.setLastJFCDirectory(f.getParentFile().getAbsolutePath());
+        }
         if (guiPackage != null) {
             guiPackage.updateCurrentGui();
             if (guiPackage.getMainFrame() != null) {
@@ -445,6 +463,14 @@ public class Load extends AbstractActionWithNoRunningTest {
             boolean nativeStore, TestElement source) {
     }
 
+    static String loadAction(boolean isTestPlan, boolean merging, boolean fileBacked) {
+        if (merging || !fileBacked) {
+            // Merges and templates have unsaved content. Do not snapshot them as saved.
+            return ActionNames.SUB_TREE_MERGED;
+        }
+        return isTestPlan ? ActionNames.ADD_ALL : ActionNames.SUB_TREE_LOADED;
+    }
+
     /**
      * Inserts (or merges) the tree into the GUI.
      * Does not check if the previous tree has been saved.
@@ -455,8 +481,12 @@ public class Load extends AbstractActionWithNoRunningTest {
      * @return true if the loaded tree was a full test plan
      * @throws IllegalUserActionException if the tree cannot be merged at the selected position or the tree is empty
      */
-    // Does not appear to be used externally; called by #loadProjectFile()
     public static boolean insertLoadedTree(final int id, final HashTree tree, final boolean merging) throws IllegalUserActionException {
+        return insertLoadedTree(id, tree, merging, true);
+    }
+
+    private static boolean insertLoadedTree(int id, HashTree tree, boolean merging, boolean fileBacked)
+            throws IllegalUserActionException {
         if (tree == null) {
             throw new IllegalUserActionException("Empty TestPlan or error reading test plan - see log file");
         }
@@ -487,13 +517,10 @@ public class Load extends AbstractActionWithNoRunningTest {
                 : guiInstance.addSubTree(tree);
         guiInstance.getMainFrame().getTree().setSelectionPath(
                 new TreePath(((JMeterTreeNode) newTree.getArray()[0]).getPath()));
-        // Send different event whether we are merging a test plan into another test plan,
-        // or loading a testplan from scratch
-        ActionEvent actionEvent =
-            new ActionEvent(newTree.get(newTree.getArray()[newTree.size() - 1]), id,
-                    merging ? ActionNames.SUB_TREE_MERGED : ActionNames.SUB_TREE_LOADED);
-
-        ActionRouter.getInstance().actionPerformed(actionEvent);
+        String action = loadAction(isTestPlan, merging, fileBacked);
+        Object source = ActionNames.ADD_ALL.equals(action)
+                ? guiInstance : newTree.get(newTree.getArray()[newTree.size() - 1]);
+        ActionRouter.getInstance().doActionNow(new ActionEvent(source, id, action));
         final JTree jTree = guiInstance.getMainFrame().getTree();
         if (!merging) {
             TreeState.initializeLoadedTree(jTree, EXPAND_TREE);
