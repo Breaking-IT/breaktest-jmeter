@@ -65,8 +65,8 @@ import org.apache.jorphan.util.JOrphanUtils;
 import org.apache.jorphan.util.StringUtilities;
 
 /**
- * Low-overhead blocking HTTP/1.1 client over direct {@link Socket}/{@link SSLSocket} streams for
- * virtual-thread execution. Keeps connections and TLS contexts strictly isolated per
+ * Low-overhead blocking HTTP/1.1 client over direct {@link Socket}/{@link DirectTlsStream} streams
+ * for virtual-thread execution. Keeps connections and TLS contexts strictly isolated per
  * {@link JMeterThread} virtual user, while bypassing Apache HttpClient 5's per-request pipeline
  * (header parsing, route/pool machinery, and intermediate buffer copies) on eligible direct
  * HTTP/1.1 requests.

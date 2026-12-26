@@ -711,14 +711,19 @@ public class JsseSSLManager extends SSLManager {
          */
         @Override
         public String chooseClientAlias(String[] keyType, Principal[] issuers, Socket socket) {
-            if(log.isDebugEnabled()) {
+            if (log.isDebugEnabled() && keyType != null && keyType.length > 0) {
                 log.debug("keyType: {}", keyType[0]);
             }
             String alias = this.store.getAlias();
-            if(log.isDebugEnabled()) {
+            if (log.isDebugEnabled()) {
                 log.debug("Client alias: '{}'", alias);
             }
             return alias;
+        }
+
+        @Override
+        public String chooseEngineClientAlias(String[] keyType, Principal[] issuers, SSLEngine engine) {
+            return chooseClientAlias(keyType, issuers, null);
         }
 
         /**
@@ -730,6 +735,14 @@ public class JsseSSLManager extends SSLManager {
         @Override
         public String chooseServerAlias(String keyType, Principal[] issuers, Socket socket) {
             return this.manager.chooseServerAlias(keyType, issuers, socket);
+        }
+
+        @Override
+        public String chooseEngineServerAlias(String keyType, Principal[] issuers, SSLEngine engine) {
+            if (this.manager instanceof X509ExtendedKeyManager extended) {
+                return extended.chooseEngineServerAlias(keyType, issuers, engine);
+            }
+            return this.manager.chooseServerAlias(keyType, issuers, null);
         }
     }
 }
