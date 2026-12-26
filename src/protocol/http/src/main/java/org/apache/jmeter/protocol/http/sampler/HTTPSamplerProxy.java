@@ -213,7 +213,7 @@ public class HTTPSamplerProxy extends HTTPSamplerBase implements Interruptible, 
         // so SSL context is to be reused
         String httpProtocol = getHttpProtocol();
         String implementation = getImplementation();
-        if (HTTPSamplerFactory.usesHttp11ForCleartext(implementation, this, u)) {
+        if (HTTPSamplerFactory.usesHttp11Impl(implementation, this, u)) {
             if (http11Impl == null) {
                 http11Impl = new HTTPHC5Impl(this);
             }
@@ -235,7 +235,14 @@ public class HTTPSamplerProxy extends HTTPSamplerBase implements Interruptible, 
                 return errorResult(ex, new HTTPSampleResult());
             }
         }
-        return sampleWith(impl, u, method, areFollowingRedirect, depth);
+        var probe = HTTPSamplerFactory.beginNegotiationProbe(implementation, this, u);
+        HTTPSampleResult result = null;
+        try {
+            result = sampleWith(impl, u, method, areFollowingRedirect, depth);
+            return result;
+        } finally {
+            HTTPSamplerFactory.finishNegotiationProbe(u, probe, implementation, this, result);
+        }
     }
 
     private HTTPSampleResult sampleWith(HTTPAbstractImpl transport, URL u, String method,
