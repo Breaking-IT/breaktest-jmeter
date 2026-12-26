@@ -555,7 +555,11 @@ public class JMeterThread implements Runnable, Interruptible {
             } finally {
                 interruptLock.unlock(); // Allow any pending interrupt to complete (OK because currentSampler == null)
             }
-            log.info("Thread finished: {}", threadName);
+            if (threadGroup == null || threadGroup.logThreadLifecycleAtInfo()) {
+                log.info("Thread finished: {}", threadName);
+            } else {
+                log.debug("Thread finished: {}", threadName);
+            }
         }
     }
 
@@ -1969,8 +1973,12 @@ public class JMeterThread implements Runnable, Interruptible {
         }
 
         rampUpDelay(); // TODO - how to handle thread stopped here
-        if (log.isInfoEnabled()) {
-            log.info("Thread started: {}", Thread.currentThread().getName());
+        if (threadGroup == null || threadGroup.logThreadLifecycleAtInfo()) {
+            if (log.isInfoEnabled()) {
+                log.info("Thread started: {}", Thread.currentThread().getName());
+            }
+        } else if (log.isDebugEnabled()) {
+            log.debug("Thread started: {}", Thread.currentThread().getName());
         }
         // Setting SamplingStarted before the controllers are initialised allows
         // them to access the running values of functions and variables (however

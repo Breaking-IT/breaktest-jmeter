@@ -274,34 +274,17 @@ public abstract class HTTPSamplerBase extends AbstractSampler
             JMeterUtils.getPropDefault("httpsampler.max_preallocate_size", 16 * 1024 * 1024); // $NON-NLS-1$
 
     private static final int READ_BUFFER_SIZE = 8192;
-    private static final ThreadLocal<byte[]> READ_BUFFER =
-            ThreadLocal.withInitial(() -> new byte[READ_BUFFER_SIZE]);
+    private static final java.util.concurrent.ArrayBlockingQueue<byte[]> READ_BUFFER_POOL =
+            new java.util.concurrent.ArrayBlockingQueue<>(
+                    Math.max(32, Runtime.getRuntime().availableProcessors() * 4));
 
-    // Parallel branches run on short-lived threads. Keep a bounded set of idle buffers
-    // per visitor. A busy pool never blocks a request or limits configured parallelism.
-    private static final Map<JMeterThread, ReadBuffers> USER_BUFFERS = new ConcurrentHashMap<>();
-
-    private static final class ReadBuffers {
-        private static final int MAX_IDLE = 6;
-        private final ArrayDeque<byte[]> idle = new ArrayDeque<>(MAX_IDLE);
-
-        synchronized byte[] acquire() {
-            byte[] buffer = idle.pollFirst();
-            return buffer == null ? new byte[READ_BUFFER_SIZE] : buffer;
-        }
-
-        synchronized void release(byte[] buffer) {
-            if (idle.size() < MAX_IDLE) {
-                idle.addFirst(buffer);
-            }
-        }
+    private static byte[] borrowReadBuffer() {
+        byte[] buffer = READ_BUFFER_POOL.poll();
+        return buffer != null ? buffer : new byte[READ_BUFFER_SIZE];
     }
 
-    private static ReadBuffers createReadBuffers(JMeterThread owner) {
-        Runnable cleanup = () -> USER_BUFFERS.remove(owner);
-        owner.registerUserCleanup(ReadBuffers.class, cleanup);
-        owner.registerThreadCleanup(ReadBuffers.class, cleanup);
-        return new ReadBuffers();
+    private static void releaseReadBuffer(byte[] buffer) {
+        READ_BUFFER_POOL.offer(buffer);
     }
 
     private static final boolean IGNORE_FAILED_EMBEDDED_RESOURCES =
@@ -2956,17 +2939,11 @@ public abstract class HTTPSamplerBase extends AbstractSampler
     private static void readResponse(SampleResult sampleResult, InputStream in, long length,
             @Nullable String contentEncoding, ResponseProcessingMode responseProcessingMode) throws IOException {
         // 8kB is the (max) size to have the latency ('the first packet').
-        var context = JMeterContextService.getContext();
-        if (!context.isParallelWorker() || context.getThread() == null) {
-            readResponse(sampleResult, in, length, contentEncoding, responseProcessingMode, READ_BUFFER.get());
-            return;
-        }
-        ReadBuffers buffers = USER_BUFFERS.computeIfAbsent(context.getThread(), HTTPSamplerBase::createReadBuffers);
-        byte[] buffer = buffers.acquire();
+        byte[] buffer = borrowReadBuffer();
         try {
             readResponse(sampleResult, in, length, contentEncoding, responseProcessingMode, buffer);
         } finally {
-            buffers.release(buffer);
+            releaseReadBuffer(buffer);
         }
     }
 

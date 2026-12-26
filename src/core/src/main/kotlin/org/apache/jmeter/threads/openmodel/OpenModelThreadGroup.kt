@@ -361,6 +361,8 @@ public class OpenModelThreadGroup :
         }
     }
 
+    override fun logThreadLifecycleAtInfo(): Boolean = false
+
     override fun recoverRunningVersion() {
         // There's no state in OpenModelThreadGroup, so we can skip recoverRunningVersion
     }

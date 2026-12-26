@@ -1388,6 +1388,10 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         ClientTlsStrategyBuilder builder = ClientTlsStrategyBuilder.create()
                 .setSslContext(sslContext)
                 .setHostnameVerifier(NoopHostnameVerifier.INSTANCE);
+        if ("SunJSSE".equals(sslContext.getProvider().getName())) {
+            builder.setCiphers(org.apache.jmeter.protocol.http.sampler.hc.LazyLayeredConnectionSocketFactoryHC5
+                    .filteredCiphers(sslContext.getDefaultSSLParameters().getCipherSuites()));
+        }
         // Match the HTTP/1.1 sampler: test targets need not have matching certificates.
         builder.setHostnameVerificationPolicy(HostnameVerificationPolicy.CLIENT);
         return builder.buildAsync();

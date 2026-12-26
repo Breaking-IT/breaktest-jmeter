@@ -306,6 +306,10 @@ public abstract class AbstractThreadGroup extends AbstractTestElement
         c.initialize();
     }
 
+    public boolean logThreadLifecycleAtInfo() {
+        return true;
+    }
+
     /**
      * Start next iteration after an error
      */

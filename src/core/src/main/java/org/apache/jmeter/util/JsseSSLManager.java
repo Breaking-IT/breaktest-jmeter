@@ -25,6 +25,7 @@ import java.net.HttpURLConnection;
 import java.net.Socket;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.NoSuchAlgorithmException;
 import java.security.Principal;
 import java.security.PrivateKey;
 import java.security.Provider;
@@ -32,6 +33,8 @@ import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManager;
@@ -91,10 +94,45 @@ public class JsseSSLManager extends SSLManager {
         }
     }
 
+    private static final int RANDOM_POOL_SIZE = Integer.highestOneBit(
+            Math.max(16, Runtime.getRuntime().availableProcessors() * 4) - 1) << 1;
+
+    private static final AtomicReferenceArray<SecureRandom> RANDOM_POOL =
+            new AtomicReferenceArray<>(RANDOM_POOL_SIZE);
+
+    private static final AtomicInteger NEXT_RANDOM_INDEX = new AtomicInteger();
+
     /**
      * Cache the SecureRandom instance because it takes a long time to create
      */
     private SecureRandom rand;
+
+    private static final class CachedTrust {
+        final KeyStore store;
+        final TrustManager[] managers;
+
+        CachedTrust(KeyStore store, TrustManager[] managers) {
+            this.store = store;
+            this.managers = managers;
+        }
+    }
+
+    private static final class CachedEmptyKeyManagers {
+        final JmeterKeyStore keys;
+        final KeyManager[] managers;
+
+        CachedEmptyKeyManagers(JmeterKeyStore keys, KeyManager[] managers) {
+            this.keys = keys;
+            this.managers = managers;
+        }
+    }
+
+    private volatile KeyManager[] defaultKeyManagers;
+    private volatile CachedEmptyKeyManagers cachedBoundNoAliasKeyManagers;
+    private volatile CachedTrust cachedLenientTrust;
+    private volatile CachedTrust cachedLenientAsyncTrust;
+    private volatile CachedTrust cachedStrictTrust;
+    private volatile CachedTrust cachedStrictAsyncTrust;
 
     private Provider pro = null; // TODO why not use the super class value?
 
@@ -386,57 +424,50 @@ public class JsseSSLManager extends SSLManager {
         return createContext(trustStore, lenientTrust, false, getKeyStore(), null);
     }
 
-    private SSLContext createContext(KeyStore trustStore, boolean lenientTrust, boolean bindClientIdentity,
-            JmeterKeyStore keys, String clientAlias) throws GeneralSecurityException {
-        SSLContext context;
-        if (pro != null) {
-            context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL, pro); // $NON-NLS-1$
-        } else {
-            context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL); // $NON-NLS-1$
-        }
-        KeyManagerFactory managerFactory =
-            KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        if (clientAlias != null) {
-            // Fail on the owner thread for an invalid configured alias.
-            keys.getPrivateKey(clientAlias);
-            keys.getCertificateChain(clientAlias);
-        }
-        managerFactory.init(null, defaultpw == null ? new char[]{} : defaultpw.toCharArray());
-        KeyManager[] managers = managerFactory.getKeyManagers();
-        KeyManager[] newManagers = new KeyManager[managers.length];
-
-        if (log.isDebugEnabled()) {
-            log.debug("JmeterKeyStore type: {}", keys.getClass());
-        }
-
-        // Now wrap the default managers with our key manager
-        for (int i = 0; i < managers.length; i++) {
-            if (managers[i] instanceof X509KeyManager manager) {
-                if (bindClientIdentity) {
-                    newManagers[i] = new WrappedX509KeyManager(manager, keys) {
-                        @Override
-                        public String chooseClientAlias(String[] keyTypes, Principal[] issuers, Socket socket) {
-                            return clientAlias;
-                        }
-
-                        @Override
-                        public String chooseEngineClientAlias(String[] keyTypes, Principal[] issuers, SSLEngine engine) {
-                            return clientAlias;
-                        }
-                    };
-                } else {
-                    newManagers[i] = new WrappedX509KeyManager(manager, keys);
-                }
-            } else {
-                newManagers[i] = managers[i];
+    private static SecureRandom nextSecureRandom() {
+        int slot = NEXT_RANDOM_INDEX.getAndIncrement() & (RANDOM_POOL_SIZE - 1);
+        SecureRandom sr = RANDOM_POOL.get(slot);
+        if (sr == null) {
+            sr = createFastSecureRandom();
+            if (!RANDOM_POOL.compareAndSet(slot, null, sr)) {
+                sr = RANDOM_POOL.get(slot);
             }
         }
+        return sr;
+    }
 
-        // Get the default trust managers
+    private static SecureRandom createFastSecureRandom() {
+        try {
+            return SecureRandom.getInstance("DRBG");
+        } catch (NoSuchAlgorithmException e) {
+            return new SecureRandom();
+        }
+    }
+
+    private KeyManager[] defaultKeyManagers() throws GeneralSecurityException {
+        KeyManager[] cached = defaultKeyManagers;
+        if (cached != null) {
+            return cached;
+        }
+        KeyManagerFactory managerFactory =
+                KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        managerFactory.init(null, defaultpw == null ? new char[]{} : defaultpw.toCharArray());
+        cached = managerFactory.getKeyManagers();
+        defaultKeyManagers = cached;
+        return cached;
+    }
+
+    private TrustManager[] trustManagersFor(KeyStore trustStore, boolean lenientTrust, boolean bindClientIdentity)
+            throws GeneralSecurityException {
+        CachedTrust cached = lenientTrust
+                ? (bindClientIdentity ? cachedLenientAsyncTrust : cachedLenientTrust)
+                : (bindClientIdentity ? cachedStrictAsyncTrust : cachedStrictTrust);
+        if (cached != null && cached.store == trustStore) {
+            return cached.managers;
+        }
         TrustManagerFactory tmfactory = TrustManagerFactory.getInstance(
                 TrustManagerFactory.getDefaultAlgorithm());
         tmfactory.init(trustStore);
-
         // Wrap the defaults in our custom trust manager for normal JMeter TLS.
         // QUIC contexts must keep the built-in SunJSSE trust manager unchanged.
         TrustManager[] trustmanagers = tmfactory.getTrustManagers();
@@ -448,7 +479,73 @@ public class JsseSSLManager extends SSLManager {
                 }
             }
         }
-        context.init(newManagers, trustmanagers, this.rand);
+        CachedTrust updated = new CachedTrust(trustStore, trustmanagers);
+        if (lenientTrust) {
+            if (bindClientIdentity) {
+                cachedLenientAsyncTrust = updated;
+            } else {
+                cachedLenientTrust = updated;
+            }
+        } else if (bindClientIdentity) {
+            cachedStrictAsyncTrust = updated;
+        } else {
+            cachedStrictTrust = updated;
+        }
+        return trustmanagers;
+    }
+
+    private SSLContext createContext(KeyStore trustStore, boolean lenientTrust, boolean bindClientIdentity,
+            JmeterKeyStore keys, String clientAlias) throws GeneralSecurityException {
+        SSLContext context;
+        if (pro != null) {
+            context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL, pro); // $NON-NLS-1$
+        } else {
+            context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL); // $NON-NLS-1$
+        }
+        if (clientAlias != null) {
+            // Fail on the owner thread for an invalid configured alias.
+            keys.getPrivateKey(clientAlias);
+            keys.getCertificateChain(clientAlias);
+        }
+        KeyManager[] newManagers;
+        CachedEmptyKeyManagers cachedKm = cachedBoundNoAliasKeyManagers;
+        if (bindClientIdentity && clientAlias == null && cachedKm != null && cachedKm.keys == keys) {
+            newManagers = cachedKm.managers;
+        } else {
+            KeyManager[] managers = defaultKeyManagers();
+            newManagers = new KeyManager[managers.length];
+            if (log.isDebugEnabled()) {
+                log.debug("JmeterKeyStore type: {}", keys.getClass());
+            }
+            // Now wrap the default managers with our key manager
+            for (int i = 0; i < managers.length; i++) {
+                if (managers[i] instanceof X509KeyManager manager) {
+                    if (bindClientIdentity) {
+                        newManagers[i] = new WrappedX509KeyManager(manager, keys) {
+                            @Override
+                            public String chooseClientAlias(String[] keyTypes, Principal[] issuers, Socket socket) {
+                                return clientAlias;
+                            }
+
+                            @Override
+                            public String chooseEngineClientAlias(String[] keyTypes, Principal[] issuers, SSLEngine engine) {
+                                return clientAlias;
+                            }
+                        };
+                    } else {
+                        newManagers[i] = new WrappedX509KeyManager(manager, keys);
+                    }
+                } else {
+                    newManagers[i] = managers[i];
+                }
+            }
+            if (bindClientIdentity && clientAlias == null) {
+                cachedBoundNoAliasKeyManagers = new CachedEmptyKeyManagers(keys, newManagers);
+            }
+        }
+
+        TrustManager[] trustmanagers = trustManagersFor(trustStore, lenientTrust, bindClientIdentity);
+        context.init(newManagers, trustmanagers, nextSecureRandom());
         if (log.isDebugEnabled()){
             String[] dCiphers = context.getSocketFactory().getDefaultCipherSuites();
             String[] sCiphers = context.getSocketFactory().getSupportedCipherSuites();
