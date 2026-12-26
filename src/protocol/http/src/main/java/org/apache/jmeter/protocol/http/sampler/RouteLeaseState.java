@@ -41,53 +41,71 @@ final class RouteLeaseState {
 
     private final PoolingAsyncClientConnectionManager pool;
     private final HttpRoute route;
-    private RouteProtocol protocol = RouteProtocol.UNKNOWN;
-    private boolean leaseTurnInProgress;
+    private volatile RouteProtocol protocol = RouteProtocol.UNKNOWN;
+    private volatile int appliedMaxPerRoute = -1;
+    private volatile boolean leaseTurnInProgress;
+    private int waiters;
 
     RouteLeaseState(PoolingAsyncClientConnectionManager pool, HttpRoute route) {
         this.pool = pool;
         this.route = route;
     }
 
-    synchronized void awaitLeaseTurn(Timeout timeout) throws InterruptedException, TimeoutException {
-        if (protocol == RouteProtocol.HTTP_1) {
-            applyMaxPerRoute();
+    void awaitLeaseTurn(Timeout timeout) throws InterruptedException, TimeoutException {
+        if (protocol == RouteProtocol.HTTP_1 && appliedMaxPerRoute == pool.getDefaultMaxPerRoute()) {
             return;
         }
-        long deadline = 0;
-        if (timeout != null && timeout.isEnabled()) {
-            long timeoutMillis = timeout.toMilliseconds();
-            if (timeoutMillis == 0) {
-                if (leaseTurnInProgress) {
-                    throw new TimeoutException("Timed out waiting for HTTP/2 route lease turn");
-                }
-            } else {
-                deadline = System.currentTimeMillis() + timeoutMillis;
+        synchronized (this) {
+            if (protocol == RouteProtocol.HTTP_1) {
+                applyMaxPerRoute();
+                return;
             }
-        }
-        while (leaseTurnInProgress) {
-            if (deadline > 0) {
-                long remaining = deadline - System.currentTimeMillis();
-                if (remaining <= 0) {
-                    throw new TimeoutException("Timed out waiting for HTTP/2 route lease turn");
+            long deadline = 0;
+            if (timeout != null && timeout.isEnabled()) {
+                long timeoutMillis = timeout.toMilliseconds();
+                if (timeoutMillis == 0) {
+                    if (leaseTurnInProgress) {
+                        throw new TimeoutException("Timed out waiting for HTTP/2 route lease turn");
+                    }
+                } else {
+                    deadline = System.currentTimeMillis() + timeoutMillis;
                 }
-                wait(remaining);
-            } else {
-                wait();
             }
+            while (leaseTurnInProgress) {
+                waiters++;
+                try {
+                    if (deadline > 0) {
+                        long remaining = deadline - System.currentTimeMillis();
+                        if (remaining <= 0) {
+                            throw new TimeoutException("Timed out waiting for HTTP/2 route lease turn");
+                        }
+                        wait(remaining);
+                    } else {
+                        wait();
+                    }
+                } finally {
+                    waiters--;
+                }
+            }
+            leaseTurnInProgress = true;
+            applyMaxPerRoute();
         }
-        leaseTurnInProgress = true;
-        applyMaxPerRoute();
     }
 
-    synchronized void leaseCompleted(AsyncConnectionEndpoint endpoint) {
+    void leaseCompleted(AsyncConnectionEndpoint endpoint) {
         RouteProtocol endpointProtocol = protocol(endpoint);
-        if (endpointProtocol != RouteProtocol.UNKNOWN) {
-            protocol = endpointProtocol;
-            applyMaxPerRoute();
-            releaseLeaseTurn();
-        } else if (endpoint.isConnected()) {
-            releaseLeaseTurn();
+        if (endpointProtocol == RouteProtocol.HTTP_1 && protocol == RouteProtocol.HTTP_1
+                && !leaseTurnInProgress && appliedMaxPerRoute == pool.getDefaultMaxPerRoute()) {
+            return;
+        }
+        synchronized (this) {
+            if (endpointProtocol != RouteProtocol.UNKNOWN) {
+                protocol = endpointProtocol;
+                applyMaxPerRoute();
+                releaseLeaseTurn();
+            } else if (endpoint.isConnected()) {
+                releaseLeaseTurn();
+            }
         }
     }
 
@@ -104,16 +122,24 @@ final class RouteLeaseState {
     // raised before a waiting lease proceeds. The pool does not re-check queued leases when the
     // limit changes, so a lease queued against a stale limit of 1 would wait for a release.
     private void applyMaxPerRoute() {
-        pool.setMaxPerRoute(route, protocol == RouteProtocol.HTTP_1 ? pool.getDefaultMaxPerRoute() : 1);
+        int desired = protocol == RouteProtocol.HTTP_1 ? pool.getDefaultMaxPerRoute() : 1;
+        if (appliedMaxPerRoute != desired) {
+            pool.setMaxPerRoute(route, desired);
+            appliedMaxPerRoute = desired;
+        }
     }
 
-    synchronized RouteProtocol protocol() {
+    RouteProtocol protocol() {
         return protocol;
     }
 
     synchronized void releaseLeaseTurn() {
-        leaseTurnInProgress = false;
-        notifyAll();
+        if (leaseTurnInProgress) {
+            leaseTurnInProgress = false;
+            if (waiters > 0) {
+                notifyAll();
+            }
+        }
     }
 
     private static RouteProtocol protocol(AsyncConnectionEndpoint endpoint) {

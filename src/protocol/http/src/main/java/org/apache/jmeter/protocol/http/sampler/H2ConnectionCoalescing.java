@@ -26,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Future;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import javax.net.ssl.SSLSession;
@@ -60,18 +61,26 @@ final class H2ConnectionCoalescing {
                 FutureCallback<AsyncConnectionEndpoint> callback);
     }
 
+    private static final class HostnameVerifierHolder {
+        private static final DefaultHostnameVerifier INSTANCE =
+                new DefaultHostnameVerifier(PublicSuffixMatcherLoader.getDefault());
+    }
+
     private final Object identity;
     private final DnsResolver dns;
+    private final BooleanSupplier hasPeers;
     private final Supplier<List<H2ConnectionCoalescing>> peers;
     private final AsyncClientConnectionManager manager;
     private final LeaseSource lease;
     private final ConcurrentMap<ManagedAsyncClientConnection, HttpRoute> connections = new ConcurrentHashMap<>();
     private final Set<HttpRoute> rejected = ConcurrentHashMap.newKeySet();
 
-    H2ConnectionCoalescing(Object identity, DnsResolver dns, Supplier<List<H2ConnectionCoalescing>> peers,
+    H2ConnectionCoalescing(Object identity, DnsResolver dns, BooleanSupplier hasPeers,
+            Supplier<List<H2ConnectionCoalescing>> peers,
             AsyncClientConnectionManager manager, LeaseSource lease) {
         this.identity = identity;
         this.dns = dns;
+        this.hasPeers = hasPeers;
         this.peers = peers;
         this.manager = manager;
         this.lease = lease;
@@ -96,7 +105,7 @@ final class H2ConnectionCoalescing {
 
     Future<AsyncConnectionEndpoint> tryLease(String id, HttpRoute route, Object state, Timeout timeout,
             FutureCallback<AsyncConnectionEndpoint> callback) {
-        if (!direct(route) || rejected.contains(route)) {
+        if (!hasPeers.getAsBoolean() || !direct(route) || (!rejected.isEmpty() && rejected.contains(route))) {
             return null;
         }
         // Prefer a dedicated connection once one exists (notably after a 421).
@@ -132,8 +141,11 @@ final class H2ConnectionCoalescing {
     }
 
     private static boolean certificateMatches(SSLSession session, HttpRoute original, HttpRoute target) {
-        var verifier = new DefaultHostnameVerifier(PublicSuffixMatcherLoader.getDefault());
-        return session != null && verifier.verify(original.getTargetHost().getHostName(), session)
+        if (session == null) {
+            return false;
+        }
+        DefaultHostnameVerifier verifier = HostnameVerifierHolder.INSTANCE;
+        return verifier.verify(original.getTargetHost().getHostName(), session)
                 && verifier.verify(target.getTargetHost().getHostName(), session);
     }
 
@@ -155,7 +167,7 @@ final class H2ConnectionCoalescing {
                         .findFirst().orElse(null);
                 if (connection != null && HttpVersion.HTTP_2_0.equals(info.getProtocol())
                         && certificateMatches(info.getSslSession(), original, target)) {
-                    if (!result.completed(new BorrowedEndpoint(endpoint, peer.manager, target, connection))) {
+                    if (!result.completed(new BorrowedEndpoint(endpoint, manager, peer.manager, target, connection))) {
                         peer.manager.release(endpoint, state, TimeValue.ZERO_MILLISECONDS);
                     }
                 } else {
@@ -196,20 +208,25 @@ final class H2ConnectionCoalescing {
         }
     }
 
-    static final class BorrowedEndpoint extends AsyncConnectionEndpoint {
+    static final class BorrowedEndpoint extends AsyncConnectionEndpoint
+            implements UserConnectionRouter.OwnedEndpoint {
         private final AsyncConnectionEndpoint endpoint;
+        private final AsyncClientConnectionManager routerOwner;
         private final AsyncClientConnectionManager owner;
         private final HttpRoute target;
         private final ManagedAsyncClientConnection connection;
 
-        BorrowedEndpoint(AsyncConnectionEndpoint endpoint, AsyncClientConnectionManager owner, HttpRoute target,
+        BorrowedEndpoint(AsyncConnectionEndpoint endpoint, AsyncClientConnectionManager routerOwner,
+                AsyncClientConnectionManager owner, HttpRoute target,
                 ManagedAsyncClientConnection connection) {
             this.endpoint = endpoint;
+            this.routerOwner = routerOwner;
             this.owner = owner;
             this.target = target;
             this.connection = connection;
         }
 
+        @Override public AsyncClientConnectionManager owner() { return routerOwner; }
         void release(Object state, TimeValue keepAlive) { owner.release(endpoint, state, keepAlive); }
         @Override public boolean isConnected() { return endpoint.isConnected(); }
         @Override public EndpointInfo getInfo() { return endpoint.getInfo(); }

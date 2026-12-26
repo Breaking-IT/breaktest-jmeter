@@ -39,6 +39,16 @@ import org.apache.hc.core5.util.Timeout;
  * reactor that runs their I/O is shared.
  */
 final class UserConnectionRouter implements AsyncClientConnectionManager {
+
+    /** Endpoint carrying its owning per-user connection manager directly, avoiding a global map. */
+    interface OwnedEndpoint {
+        AsyncClientConnectionManager owner();
+    }
+
+    /** Marker for managers whose leased endpoints always implement {@link OwnedEndpoint}. */
+    interface SelfOwnedManager extends AsyncClientConnectionManager {
+    }
+
     private final ConcurrentMap<AsyncConnectionEndpoint, AsyncClientConnectionManager> owners =
             new ConcurrentHashMap<>();
 
@@ -51,10 +61,15 @@ final class UserConnectionRouter implements AsyncClientConnectionManager {
         // The token only selects the pool. Inside it every lease belongs to the same user, and
         // a state would stop one of the user's pools borrowing another's connection (HTTP/2
         // connection coalescing), so the pool sees none, as without a shared client.
+        if (user instanceof SelfOwnedManager) {
+            return user.lease(id, route, null, requestTimeout, callback);
+        }
         return user.lease(id, route, null, requestTimeout, new FutureCallback<>() {
             @Override
             public void completed(AsyncConnectionEndpoint endpoint) {
-                owners.put(endpoint, user);
+                if (!(endpoint instanceof OwnedEndpoint)) {
+                    owners.put(endpoint, user);
+                }
                 if (callback != null) {
                     callback.completed(endpoint);
                 }
@@ -77,6 +92,9 @@ final class UserConnectionRouter implements AsyncClientConnectionManager {
     }
 
     private AsyncClientConnectionManager owner(AsyncConnectionEndpoint endpoint) {
+        if (endpoint instanceof OwnedEndpoint owned) {
+            return owned.owner();
+        }
         AsyncClientConnectionManager owner = owners.get(endpoint);
         if (owner == null) {
             throw new IllegalStateException("Endpoint was not leased through the shared client router");
@@ -86,6 +104,10 @@ final class UserConnectionRouter implements AsyncClientConnectionManager {
 
     @Override
     public void release(AsyncConnectionEndpoint endpoint, Object state, TimeValue keepAlive) {
+        if (endpoint instanceof OwnedEndpoint owned) {
+            owned.owner().release(endpoint, null, keepAlive);
+            return;
+        }
         AsyncClientConnectionManager owner = owners.remove(endpoint);
         if (owner != null) {
             owner.release(endpoint, null, keepAlive);
