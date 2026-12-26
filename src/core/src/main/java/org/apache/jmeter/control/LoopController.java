@@ -87,6 +87,7 @@ public class LoopController extends GenericController implements Serializable, I
             try {
                 nbLoops = get(getSchema().getLoops());
                 if (nbLoops == INFINITE_LOOP_COUNT
+                        && isRunningVersion()
                         && !(getPropertyOrNull(LOOPS) instanceof org.apache.jmeter.testelement.property.FunctionProperty)) {
                     staticInfiniteLoops = true;
                 }

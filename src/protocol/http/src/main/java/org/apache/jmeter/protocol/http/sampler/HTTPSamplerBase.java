@@ -287,6 +287,33 @@ public abstract class HTTPSamplerBase extends AbstractSampler
         READ_BUFFER_POOL.offer(buffer);
     }
 
+    // Parallel branches run on short-lived threads. Keep a bounded set of idle buffers
+    // per visitor so buffers are never shared across visitors.
+    private static final Map<JMeterThread, ReadBuffers> USER_BUFFERS = new ConcurrentHashMap<>();
+
+    private static final class ReadBuffers {
+        private static final int MAX_IDLE = 6;
+        private final ArrayDeque<byte[]> idle = new ArrayDeque<>(MAX_IDLE);
+
+        synchronized byte[] acquire() {
+            byte[] buffer = idle.pollFirst();
+            return buffer == null ? new byte[READ_BUFFER_SIZE] : buffer;
+        }
+
+        synchronized void release(byte[] buffer) {
+            if (idle.size() < MAX_IDLE) {
+                idle.addFirst(buffer);
+            }
+        }
+    }
+
+    private static ReadBuffers createReadBuffers(JMeterThread owner) {
+        Runnable cleanup = () -> USER_BUFFERS.remove(owner);
+        owner.registerUserCleanup(ReadBuffers.class, cleanup);
+        owner.registerThreadCleanup(ReadBuffers.class, cleanup);
+        return new ReadBuffers();
+    }
+
     private static final boolean IGNORE_FAILED_EMBEDDED_RESOURCES =
             JMeterUtils.getPropDefault("httpsampler.ignore_failed_embedded_resources", false); // $NON-NLS-1$ // default value: false
 
@@ -2939,11 +2966,22 @@ public abstract class HTTPSamplerBase extends AbstractSampler
     private static void readResponse(SampleResult sampleResult, InputStream in, long length,
             @Nullable String contentEncoding, ResponseProcessingMode responseProcessingMode) throws IOException {
         // 8kB is the (max) size to have the latency ('the first packet').
-        byte[] buffer = borrowReadBuffer();
+        var context = JMeterContextService.getContext();
+        if (!context.isParallelWorker() || context.getThread() == null) {
+            byte[] buffer = borrowReadBuffer();
+            try {
+                readResponse(sampleResult, in, length, contentEncoding, responseProcessingMode, buffer);
+            } finally {
+                releaseReadBuffer(buffer);
+            }
+            return;
+        }
+        ReadBuffers buffers = USER_BUFFERS.computeIfAbsent(context.getThread(), HTTPSamplerBase::createReadBuffers);
+        byte[] buffer = buffers.acquire();
         try {
             readResponse(sampleResult, in, length, contentEncoding, responseProcessingMode, buffer);
         } finally {
-            releaseReadBuffer(buffer);
+            buffers.release(buffer);
         }
     }
 
