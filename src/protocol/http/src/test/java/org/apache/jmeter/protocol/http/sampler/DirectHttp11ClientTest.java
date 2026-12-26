@@ -298,7 +298,7 @@ class DirectHttp11ClientTest {
     }
 
     @Test
-    void retriesStaleKeepAliveConnectionOnceOnIdempotentRequest() throws Exception {
+    void staleKeepAliveRespectsRetryCountSetting() throws Exception {
         AtomicInteger connections = new AtomicInteger();
         ExecutorService exec = Executors.newCachedThreadPool();
         try (ServerSocket server = new ServerSocket(0, 16, java.net.InetAddress.getLoopbackAddress())) {
@@ -314,19 +314,164 @@ class DirectHttp11ClientTest {
                 }
             });
 
+            // Default retryCount == 0: stale keep-alive failure is reported (matching HC5).
             newVirtualUser();
             HTTPSamplerProxy sampler = http11Sampler(server.getLocalPort(), "/stale");
             HTTPSampleResult first = (HTTPSampleResult) sampler.sample();
             assertTrue(first.isSuccessful(), first::getResponseMessage);
             assertEquals("conn-1", first.getResponseDataAsString());
 
-            // Give the server a moment to close socket #1 after claiming keep-alive.
             Thread.sleep(50);
 
-            HTTPSampleResult second = (HTTPSampleResult) sampler.sample();
-            assertTrue(second.isSuccessful(), second::getResponseMessage);
-            assertEquals("conn-2", second.getResponseDataAsString());
-            assertEquals(2, connections.get());
+            HTTPSampleResult secondNoRetry = (HTTPSampleResult) sampler.sample();
+            assertFalse(secondNoRetry.isSuccessful(),
+                    "With retryCount=0, a closed idle keep-alive connection must report an error like HC5");
+
+            // With retryCount == 1: stale keep-alive is retried once and succeeds.
+            newVirtualUser();
+            HTTPSamplerProxy retrySampler = http11Sampler(server.getLocalPort(), "/stale");
+            HTTPHC5Impl hc5 = new HTTPHC5Impl(retrySampler);
+            var url = java.net.URI.create("http://127.0.0.1:" + server.getLocalPort() + "/stale").toURL();
+            HTTPSampleResult r1 = DirectHttp11Client.sample(
+                    hc5, retrySampler, url, HTTPConstants.GET, false, 0, false, 0, 4900, -1, 1, false);
+            assertTrue(r1.isSuccessful(), r1::getResponseMessage);
+
+            Thread.sleep(50);
+
+            HTTPSampleResult r2 = DirectHttp11Client.sample(
+                    hc5, retrySampler, url, HTTPConstants.GET, false, 0, false, 0, 4900, -1, 1, false);
+            assertTrue(r2.isSuccessful(), r2::getResponseMessage);
+            assertNotEquals(r1.getResponseDataAsString(), r2.getResponseDataAsString());
+        } finally {
+            exec.shutdownNow();
+        }
+    }
+
+    @Test
+    void newVisitorResetClosesBothDirectAndClassicPoolsAndClearsUserToken() throws Exception {
+        List<Integer> directPorts = new CopyOnWriteArrayList<>();
+        List<Integer> classicPorts = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/direct", exchange -> {
+            directPorts.add(exchange.getRemoteAddress().getPort());
+            byte[] body = "d".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        server.createContext("/classic", exchange -> {
+            classicPorts.add(exchange.getRemoteAddress().getPort());
+            byte[] body = "c".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        server.start();
+        try {
+            newVirtualUser();
+            JMeterVariables vars = JMeterContextService.getContext().getVariables();
+            assertFalse(vars.isSameUserOnNextIteration());
+            vars.putObject("__jmeter.U_T__", "old-user-token");
+
+            int port = server.getAddress().getPort();
+            HTTPSamplerProxy direct = http11Sampler(port, "/direct");
+            HTTPSamplerProxy classic = http11Sampler(port, "/classic");
+            classic.setAuthManager(new AuthManager()); // Forces HC5 classic path
+
+            // Iteration 1: both direct and classic open keep-alive sockets.
+            assertTrue(direct.sample().isSuccessful());
+            assertTrue(classic.sample().isSuccessful());
+
+            // Simulate new-visitor iteration restart: direct sampler runs FIRST and triggers reset.
+            direct.testIterationStart(null);
+            assertTrue(direct.sample().isSuccessful());
+            assertTrue(classic.sample().isSuccessful());
+
+            assertNotEquals(directPorts.get(0), directPorts.get(1),
+                    "Direct pool must close on new-visitor iteration reset");
+            assertNotEquals(classicPorts.get(0), classicPorts.get(1),
+                    "HC5 classic pool must ALSO close when direct sampler runs first after iteration reset");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void sanitizesControlAndNonLatin1HeadersAndEncodesNonAsciiPath() throws Exception {
+        List<String> receivedPaths = new CopyOnWriteArrayList<>();
+        List<String> receivedCustomHeaders = new CopyOnWriteArrayList<>();
+        List<String> receivedInjectedHeaders = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            receivedPaths.add(exchange.getRequestURI().getRawPath());
+            receivedCustomHeaders.add(exchange.getRequestHeaders().getFirst("X-Test"));
+            receivedInjectedHeaders.add(exchange.getRequestHeaders().getFirst("X-Injected"));
+            byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        server.start();
+        try {
+            newVirtualUser();
+            HTTPSamplerProxy sampler = http11Sampler(server.getAddress().getPort(), "/caf\u00e9");
+            HeaderManager headers = new HeaderManager();
+            headers.add(new Header("X-Test", "hello\r\nX-Injected: evil\u4e2d"));
+            sampler.setHeaderManager(headers);
+
+            HTTPSampleResult res = (HTTPSampleResult) sampler.sample();
+            assertTrue(res.isSuccessful(), res::getResponseMessage);
+            assertEquals("/caf%C3%A9", receivedPaths.get(0), "Non-ASCII path must be percent-encoded");
+            assertEquals(null, receivedInjectedHeaders.get(0), "CRLF in header value must not inject headers");
+            assertTrue(receivedCustomHeaders.get(0).endsWith("?"),
+                    "Non-Latin-1 char should be replaced with '?', got: " + receivedCustomHeaders.get(0));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void rejectsConflictingContentLengthAndDoesNotHangOn101() throws Exception {
+        ExecutorService exec = Executors.newCachedThreadPool();
+        AtomicInteger reqCount = new AtomicInteger();
+        try (ServerSocket server = new ServerSocket(0, 16, java.net.InetAddress.getLoopbackAddress())) {
+            exec.submit(() -> {
+                while (!server.isClosed()) {
+                    try {
+                        Socket s = server.accept();
+                        int n = reqCount.incrementAndGet();
+                        exec.submit(() -> {
+                            try (Socket sock = s;
+                                    InputStream in = sock.getInputStream();
+                                    OutputStream out = sock.getOutputStream()) {
+                                in.read(new byte[1024]);
+                                String resp = n == 1
+                                        ? "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 4\r\n\r\nok"
+                                        : "HTTP/1.1 101 Switching Protocols\r\nConnection: close\r\n\r\n";
+                                out.write(resp.getBytes(StandardCharsets.US_ASCII));
+                                out.flush();
+                            } catch (IOException ignored) {
+                                // Cleanup
+                            }
+                        });
+                    } catch (IOException ignored) {
+                        break;
+                    }
+                }
+            });
+
+            newVirtualUser();
+            HTTPSamplerProxy conflicting = http11Sampler(server.getLocalPort(), "/conflict");
+            HTTPSampleResult r1 = (HTTPSampleResult) conflicting.sample();
+            assertFalse(r1.isSuccessful(), "Conflicting Content-Length headers must fail");
+
+            HTTPSamplerProxy upgrade = http11Sampler(server.getLocalPort(), "/upgrade");
+            upgrade.setResponseTimeout("2000");
+            HTTPSampleResult r2 = (HTTPSampleResult) upgrade.sample();
+            assertEquals("101", r2.getResponseCode(), "101 Switching Protocols must not be skipped as interim 1xx");
         } finally {
             exec.shutdownNow();
         }
@@ -357,23 +502,23 @@ class DirectHttp11ClientTest {
     void fallsBackToHttpClient5ForUnsupportedFeatures() throws Exception {
         HTTPSamplerProxy base = http11Sampler(80, "/path");
         var url = java.net.URI.create("http://127.0.0.1/path").toURL();
-        assertTrue(DirectHttp11Client.isEligible(base, url, HTTPConstants.GET, false, 0));
+        assertTrue(DirectHttp11Client.isEligible(base, url, HTTPConstants.GET, false));
 
         HTTPSamplerProxy withProxy = http11Sampler(80, "/path");
         withProxy.setProxyHost("proxy.example");
         withProxy.setProxyPortInt("8080");
-        assertFalse(DirectHttp11Client.isEligible(withProxy, url, HTTPConstants.GET, false, 0));
+        assertFalse(DirectHttp11Client.isEligible(withProxy, url, HTTPConstants.GET, false));
 
         HTTPSamplerProxy withAuth = http11Sampler(80, "/path");
         withAuth.setAuthManager(new AuthManager());
-        assertFalse(DirectHttp11Client.isEligible(withAuth, url, HTTPConstants.GET, false, 0));
+        assertFalse(DirectHttp11Client.isEligible(withAuth, url, HTTPConstants.GET, false));
 
         HTTPSamplerProxy withCache = http11Sampler(80, "/path");
         withCache.setCacheManager(new CacheManager());
-        assertFalse(DirectHttp11Client.isEligible(withCache, url, HTTPConstants.GET, false, 0));
+        assertFalse(DirectHttp11Client.isEligible(withCache, url, HTTPConstants.GET, false));
 
         HTTPSamplerProxy withAutoRedirect = http11Sampler(80, "/path");
         withAutoRedirect.setAutoRedirects(true);
-        assertFalse(DirectHttp11Client.isEligible(withAutoRedirect, url, HTTPConstants.GET, false, 0));
+        assertFalse(DirectHttp11Client.isEligible(withAutoRedirect, url, HTTPConstants.GET, false));
     }
 }

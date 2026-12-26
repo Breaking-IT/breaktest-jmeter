@@ -523,7 +523,14 @@ public class JsseSSLManager extends SSLManager {
         if (pro != null) {
             context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL, pro); // $NON-NLS-1$
         } else if (useNativeTls) {
-            context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL, NATIVE_TLS_PROVIDER); // $NON-NLS-1$
+            try {
+                context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL, NATIVE_TLS_PROVIDER); // $NON-NLS-1$
+            } catch (NoSuchAlgorithmException e) {
+                log.debug("Native TLS provider does not support protocol {}; falling back to JDK provider",
+                        DEFAULT_SSL_PROTOCOL, e);
+                useNativeTls = false;
+                context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL); // $NON-NLS-1$
+            }
         } else {
             context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL); // $NON-NLS-1$
         }

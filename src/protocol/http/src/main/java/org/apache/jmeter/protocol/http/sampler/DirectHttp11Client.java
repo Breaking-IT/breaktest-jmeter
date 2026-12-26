@@ -24,6 +24,8 @@ import java.io.InterruptedIOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -37,6 +39,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
@@ -119,9 +122,8 @@ final class DirectHttp11Client {
             HTTPSamplerBase base,
             URL url,
             String method,
-            boolean areFollowingRedirect,
-            int retryCount) {
-        if (!DEFAULT_ENABLED || retryCount > 0 || base.isHttp10Protocol() || base.getAutoRedirects()) {
+            boolean areFollowingRedirect) {
+        if (!DEFAULT_ENABLED || base.isHttp10Protocol() || base.getAutoRedirects()) {
             return false;
         }
         String scheme = url.getProtocol();
@@ -198,8 +200,12 @@ final class DirectHttp11Client {
     /** Transfers this flow's direct HTTP/1.1 pool to its SSE reader, without transferring ownership. */
     static Runnable borrowUserPoolForSse() {
         UserPool pool = currentUserPool();
-        org.apache.jmeter.protocol.sse.SseSessions.current().registerTransportCleanup(
-                pool, pool::closeAll);
+        // Engine-owned virtual users clean up their direct pool via JMeterThread cleanup hooks;
+        // only standalone/non-thread SSE flows need SseSessions to close the pool on teardown.
+        if (JMeterContextService.getContext().getThread() == null) {
+            org.apache.jmeter.protocol.sse.SseSessions.current().registerTransportCleanup(
+                    pool, pool::closeAll);
+        }
         return () -> THREAD_LOCAL_POOL.set(pool);
     }
 
@@ -242,6 +248,7 @@ final class DirectHttp11Client {
             int idleTimeoutMs,
             int validateAfterInactivityMs,
             int timeToLiveMs,
+            int retryCount,
             boolean requestSentRetryEnabled) {
         HTTPSampleResult res = ownerImpl.createSampleResult(url, method);
         boolean https = HTTPConstants.PROTOCOL_HTTPS.equalsIgnoreCase(url.getProtocol());
@@ -250,10 +257,17 @@ final class DirectHttp11Client {
         int defaultPort = https ? HTTPConstants.DEFAULT_HTTPS_PORT : HTTPConstants.DEFAULT_HTTP_PORT;
         int effectivePort = port > 0 ? port : defaultPort;
 
-        if (HTTPHCAbstractImpl.resetStateOnThreadGroupIteration.get()) {
-            closeCurrentUserConnections();
-            ((JsseSSLManager) SSLManager.getInstance()).resetContext();
-            HTTPHCAbstractImpl.resetStateOnThreadGroupIteration.set(false);
+        // Shared reset closes BOTH direct and HC5 classic pools, clears USER_TOKEN, and resets SSL.
+        HTTPHC5Impl.resetCurrentUserStateIfNeeded(JMeterContextService.getContext().getVariables());
+
+        String requestTarget;
+        try {
+            requestTarget = asciiRequestTarget(ownerImpl.toUri(url));
+        } catch (URISyntaxException e) {
+            res.sampleStart();
+            res.sampleEnd();
+            ownerImpl.errorResult(e, res);
+            return res;
         }
 
         byte[] bodyBytes = null;
@@ -299,9 +313,10 @@ final class DirectHttp11Client {
             HeaderManager headerManager = ownerImpl.getHeaderManager();
             String cookieHeader = cookieManager != null ? cookieManager.getCookieHeaderForURL(url) : null;
 
-            boolean canRetryStale = !sse && (requestSentRetryEnabled || isIdempotent(method));
-            int maxAttempts = canRetryStale ? 2 : 1;
+            boolean canRetryStale = !sse && retryCount > 0 && (requestSentRetryEnabled || isIdempotent(method));
+            int maxAttempts = canRetryStale ? (1 + retryCount) : 1;
             ParsedResponse parsed = null;
+            boolean userRequestedClose = false;
 
             for (int attempt = 0; attempt < maxAttempts; attempt++) {
                 boolean reused = false;
@@ -321,9 +336,10 @@ final class DirectHttp11Client {
 
                 // Serialize HTTP/1.1 request directly into conn.writeBuf.
                 RequestWriteInfo writeInfo = writeRequest(
-                        conn, url, method, host, port, defaultPort,
+                        conn, requestTarget, method, host, port, defaultPort,
                         useKeepAlive, disableDefaultUa, sse, headerManager, cookieHeader,
                         bodyBytes, bodyCharset, base.hasRequestBody());
+                userRequestedClose = writeInfo.userRequestedClose;
 
                 if (attempt == 0) {
                     if (StringUtilities.isNotEmpty(cookieHeader)) {
@@ -344,7 +360,7 @@ final class DirectHttp11Client {
                 } catch (IOException writeFailure) {
                     conn.closeQuietly();
                     conn = null;
-                    if (reused && canRetryStale && attempt == 0 && !ownerImpl.isDirectInterrupted()) {
+                    if (reused && canRetryStale && attempt + 1 < maxAttempts && !ownerImpl.isDirectInterrupted()) {
                         continue;
                     }
                     throw writeFailure;
@@ -358,7 +374,7 @@ final class DirectHttp11Client {
                 } catch (StaleConnectionException stale) {
                     conn.closeQuietly();
                     conn = null;
-                    if (reused && canRetryStale && attempt == 0 && !ownerImpl.isDirectInterrupted()) {
+                    if (reused && canRetryStale && attempt + 1 < maxAttempts && !ownerImpl.isDirectInterrupted()) {
                         continue;
                     }
                     throw stale.cause;
@@ -421,7 +437,7 @@ final class DirectHttp11Client {
                 if (parsed.location == null) {
                     res.setHeadersSize(0);
                     throw new IllegalArgumentException(
-                            "Missing location header in redirect for " + requestTarget(url));
+                            "Missing location header in redirect for " + requestTarget);
                 }
                 res.setRedirectLocation(parsed.location);
             }
@@ -433,7 +449,8 @@ final class DirectHttp11Client {
             }
 
             // Determine whether this connection can be returned to the user's pool.
-            keepConnection = !sse && useKeepAlive && parsed.serverKeepAlive && !parsed.closeDelimited;
+            keepConnection = !sse && useKeepAlive && !userRequestedClose
+                    && parsed.serverKeepAlive && !parsed.closeDelimited;
             if (keepConnection) {
                 conn.updateIdleDeadline(parsed.keepAliveTimeoutSeconds, idleTimeoutMs);
                 pool.release(conn);
@@ -541,12 +558,41 @@ final class DirectHttp11Client {
         }
     }
 
-    private static String requestTarget(URL url) {
-        String file = url.getFile();
-        if (file == null || file.isEmpty()) {
+    private static String asciiRequestTarget(URI uri) {
+        String rawPath = uri.getRawPath();
+        String rawQuery = uri.getRawQuery();
+        if (isPureAsciiTarget(rawPath) && isPureAsciiTarget(rawQuery)) {
+            if (rawPath == null || rawPath.isEmpty()) {
+                return rawQuery == null ? "/" : "/?" + rawQuery;
+            }
+            return rawQuery == null ? rawPath : rawPath + "?" + rawQuery;
+        }
+        // Non-ASCII characters present: use percent-encoded ASCII form from URI.toASCIIString().
+        String ascii = uri.toASCIIString();
+        int schemeSep = ascii.indexOf("://");
+        int pathStart = schemeSep >= 0 ? ascii.indexOf('/', schemeSep + 3) : ascii.indexOf('/');
+        int frag = ascii.indexOf('#');
+        if (pathStart < 0 || (frag >= 0 && frag < pathStart)) {
+            int queryStart = ascii.indexOf('?');
+            if (queryStart >= 0 && (frag < 0 || queryStart < frag)) {
+                return "/" + (frag >= 0 ? ascii.substring(queryStart, frag) : ascii.substring(queryStart));
+            }
             return "/";
         }
-        return file.charAt(0) == '/' ? file : "/" + file;
+        return frag >= 0 ? ascii.substring(pathStart, frag) : ascii.substring(pathStart);
+    }
+
+    private static boolean isPureAsciiTarget(String s) {
+        if (s == null) {
+            return true;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c <= 0x20 || c > 0x7E) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static final class RequestWriteInfo {
@@ -555,20 +601,22 @@ final class DirectHttp11Client {
         final int nonCookieHeaderCount;
         final int nonCookieHeaderNormLen;
         final String manualCookie;
+        final boolean userRequestedClose;
 
         RequestWriteInfo(int totalBytesWritten, byte[] rawNonCookieHeaders, int nonCookieHeaderCount,
-                int nonCookieHeaderNormLen, String manualCookie) {
+                int nonCookieHeaderNormLen, String manualCookie, boolean userRequestedClose) {
             this.totalBytesWritten = totalBytesWritten;
             this.rawNonCookieHeaders = rawNonCookieHeaders;
             this.nonCookieHeaderCount = nonCookieHeaderCount;
             this.nonCookieHeaderNormLen = nonCookieHeaderNormLen;
             this.manualCookie = manualCookie;
+            this.userRequestedClose = userRequestedClose;
         }
     }
 
     private static RequestWriteInfo writeRequest(
             DirectHttp11Connection conn,
-            URL url,
+            String requestTarget,
             String method,
             String host,
             int port,
@@ -586,7 +634,7 @@ final class DirectHttp11Client {
         // Request line: METHOD SP request-target SP HTTP/1.1 CRLF
         conn.appendAscii(method);
         conn.appendByte((byte) ' ');
-        conn.appendAscii(requestTarget(url));
+        conn.appendAscii(requestTarget);
         conn.appendBytes(HTTP_1_1_SUFFIX);
 
         int headersStart = conn.writePos;
@@ -595,6 +643,7 @@ final class DirectHttp11Client {
         boolean hasUserAgentHeader = false;
         boolean hasContentTypeHeader = false;
         boolean hasAcceptHeader = false;
+        boolean userRequestedClose = false;
         String manualCookie = null;
 
         // First scan HeaderManager (if present) for Host / User-Agent / Content-Type / Accept.
@@ -660,9 +709,13 @@ final class DirectHttp11Client {
                 if (HTTPConstants.HEADER_HOST.equalsIgnoreCase(name)) {
                     writeNormalizedHostHeader(conn, value, port, defaultPort);
                 } else {
-                    conn.appendAscii(name);
+                    if (HTTPConstants.HEADER_CONNECTION.equalsIgnoreCase(name)
+                            && containsCloseToken(value)) {
+                        userRequestedClose = true;
+                    }
+                    conn.appendHeaderName(name);
                     conn.appendColonSpace();
-                    conn.appendIso88591(value);
+                    conn.appendHeaderValue(value);
                     conn.appendCrlf();
                 }
                 nonCookieCount++;
@@ -710,7 +763,7 @@ final class DirectHttp11Client {
         String effectiveCookie = cookieHeader != null ? cookieHeader : manualCookie;
         if (effectiveCookie != null) {
             conn.appendBytes(COOKIE_PREFIX);
-            conn.appendIso88591(effectiveCookie);
+            conn.appendHeaderValue(effectiveCookie);
             conn.appendCrlf();
         }
 
@@ -720,7 +773,29 @@ final class DirectHttp11Client {
             conn.appendBytes(bodyBytes);
         }
 
-        return new RequestWriteInfo(conn.writePos, rawNonCookie, nonCookieCount, nonCookieNormLen, manualCookie);
+        return new RequestWriteInfo(
+                conn.writePos, rawNonCookie, nonCookieCount, nonCookieNormLen, manualCookie, userRequestedClose);
+    }
+
+    private static boolean containsCloseToken(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        int len = value.length();
+        int i = 0;
+        while (i < len) {
+            while (i < len && (value.charAt(i) == ' ' || value.charAt(i) == '\t' || value.charAt(i) == ',')) {
+                i++;
+            }
+            int start = i;
+            while (i < len && value.charAt(i) != ',' && value.charAt(i) != ' ' && value.charAt(i) != '\t') {
+                i++;
+            }
+            if (i - start == 5 && value.regionMatches(true, start, "close", 0, 5)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void writeNormalizedHostHeader(DirectHttp11Connection conn, String value, int urlPort, int defaultPort) {
@@ -742,7 +817,7 @@ final class DirectHttp11Client {
             }
         }
         conn.appendBytes(HOST_PREFIX);
-        conn.appendIso88591(hostPart);
+        conn.appendHeaderValue(hostPart);
         if (effectivePort != -1 && effectivePort != defaultPort) {
             conn.appendByte((byte) ':');
             conn.appendInt(effectivePort);
@@ -814,7 +889,7 @@ final class DirectHttp11Client {
                 int n;
                 try {
                     n = conn.in.read(conn.readBuf, conn.readLimit, conn.readBuf.length - conn.readLimit);
-                } catch (SocketException se) {
+                } catch (SocketException | SSLException se) {
                     if (firstRead && conn.readLimit == 0) {
                         throw new StaleConnectionException(se);
                     }
@@ -856,8 +931,8 @@ final class DirectHttp11Client {
                 throw new IOException("Invalid HTTP status code");
             }
 
-            // Skip 1xx interim responses (e.g. 100 Continue).
-            if (statusCode < 200) {
+            // Skip 1xx interim responses (e.g. 100 Continue), but never skip 101 Switching Protocols.
+            if (statusCode < 200 && statusCode != 101) {
                 conn.readPos = headerBlockEnd;
                 continue;
             }
@@ -941,9 +1016,13 @@ final class DirectHttp11Client {
                             case 14 -> {
                                 if (asciiEqIgnoreCase(buf, pos, "content-length", 14)) {
                                     long cl = parseNonNegativeLong(buf, valStart, valEnd);
-                                    if (cl >= 0) {
-                                        parsed.contentLength = cl;
+                                    if (cl < 0) {
+                                        throw new IOException("Invalid Content-Length header");
                                     }
+                                    if (parsed.contentLength >= 0 && parsed.contentLength != cl) {
+                                        throw new IOException("Conflicting Content-Length headers");
+                                    }
+                                    parsed.contentLength = cl;
                                 }
                             }
                             case 16 -> {

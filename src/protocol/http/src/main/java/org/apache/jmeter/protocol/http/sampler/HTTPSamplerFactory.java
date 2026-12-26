@@ -128,29 +128,55 @@ public final class HTTPSamplerFactory {
      * (preventing repeated header inspection on subsequent requests to that origin).
      */
     private static final ConcurrentMap<String, Boolean> TLS_HTTP11_ORIGINS = new ConcurrentHashMap<>();
-    private static final ConcurrentMap<String, CompletableFuture<Boolean>> IN_FLIGHT_TLS_PROBES =
+    private static final ConcurrentMap<String, TlsProbe> IN_FLIGHT_TLS_PROBES =
             new ConcurrentHashMap<>();
     private static volatile long tlsOriginsTestStart = Long.MIN_VALUE;
 
+    static final class TlsProbe {
+        final CompletableFuture<Boolean> future = new CompletableFuture<>();
+        final String originKey;
+        final JMeterThread ownerUser;
+        final Thread ownerThread;
+
+        TlsProbe(String originKey, JMeterThread ownerUser, Thread ownerThread) {
+            this.originKey = originKey;
+            this.ownerUser = ownerUser;
+            this.ownerThread = ownerThread;
+        }
+
+        boolean isOwnedBy(JMeterThread user, Thread thread) {
+            return thread == ownerThread || (user != null && user == ownerUser);
+        }
+    }
+
     private static final class UserOriginChoices {
-        private volatile String firstAuthority;
+        private volatile String firstOrigin;
         private volatile boolean firstChoice;
         private volatile ConcurrentHashMap<String, Boolean> extra;
 
-        boolean getOrDecide(String authority, ConcurrentMap<String, Boolean> knownOrigins) {
-            String first = firstAuthority;
-            if (authority.equals(first)) {
+        Boolean getExisting(String originKey) {
+            String first = firstOrigin;
+            if (originKey.equals(first)) {
+                return firstChoice;
+            }
+            ConcurrentHashMap<String, Boolean> map = extra;
+            return map != null ? map.get(originKey) : null;
+        }
+
+        boolean getOrDecide(String originKey, ConcurrentMap<String, Boolean> knownOrigins) {
+            String first = firstOrigin;
+            if (originKey.equals(first)) {
                 return firstChoice;
             }
             if (first == null) {
                 synchronized (this) {
-                    if (firstAuthority == null) {
-                        boolean choice = Boolean.TRUE.equals(knownOrigins.get(authority));
+                    if (firstOrigin == null) {
+                        boolean choice = Boolean.TRUE.equals(knownOrigins.get(originKey));
                         firstChoice = choice;
-                        firstAuthority = authority;
+                        firstOrigin = originKey;
                         return choice;
                     }
-                    if (authority.equals(firstAuthority)) {
+                    if (originKey.equals(firstOrigin)) {
                         return firstChoice;
                     }
                 }
@@ -165,12 +191,24 @@ public final class HTTPSamplerFactory {
                     }
                 }
             }
-            Boolean existing = map.get(authority);
+            Boolean existing = map.get(originKey);
             if (existing != null) {
                 return existing;
             }
-            return map.computeIfAbsent(authority, host -> Boolean.TRUE.equals(knownOrigins.get(host)));
+            return map.computeIfAbsent(originKey, host -> Boolean.TRUE.equals(knownOrigins.get(host)));
         }
+    }
+
+    static String tlsOriginKey(URL url) {
+        String host = url.getHost();
+        if (host == null || host.isEmpty()) {
+            return null;
+        }
+        int port = url.getPort();
+        if (port <= 0) {
+            port = url.getDefaultPort();
+        }
+        return host.toLowerCase(Locale.ROOT) + ":" + port;
     }
 
     private static ConcurrentMap<String, Boolean> tlsHttp11Origins() {
@@ -251,10 +289,16 @@ public final class HTTPSamplerFactory {
      * @return true when the HTTP/1.1 implementation should send this request
      */
     public static boolean usesHttp11Impl(String impl, HTTPSamplerBase base, URL url) {
+        return usesHttp11Impl(impl, base, url, false, 0);
+    }
+
+    static boolean usesHttp11Impl(
+            String impl, HTTPSamplerBase base, URL url, boolean areFollowingRedirect, int frameDepth) {
         if (HTTPConstants.PROTOCOL_HTTP.equalsIgnoreCase(url.getProtocol())) {
             return usesHttp11ForCleartext(impl, base, url, JMeterUtils.getPropDefault(CLEARTEXT_HTTP11_IMPL, true));
         }
-        return negotiatesOverTls(impl, base, url) && userStartedOnHttp11(url.getAuthority(), base);
+        return negotiatesOverTls(impl, base, url)
+                && userStartedOnHttp11(tlsOriginKey(url), base, areFollowingRedirect, frameDepth);
     }
 
     /**
@@ -265,21 +309,32 @@ public final class HTTPSamplerFactory {
      *
      * <p>If another virtual user is currently running the very first TLS negotiation for this
      * origin, wait briefly (before {@code sampleStart()}) so ramp-up users do not split across
-     * both the async reactor and the direct HTTP/1.1 client.
+     * both the async reactor and the direct HTTP/1.1 client. Already-decided users, redirects,
+     * embedded resources, and the probing user itself never wait.
      */
-    private static boolean userStartedOnHttp11(String authority, HTTPSamplerBase base) {
-        if (authority == null) {
+    private static boolean userStartedOnHttp11(
+            String originKey, HTTPSamplerBase base, boolean areFollowingRedirect, int frameDepth) {
+        if (originKey == null) {
             return false;
         }
         ConcurrentMap<String, Boolean> knownOrigins = tlsHttp11Origins();
-        if (!knownOrigins.containsKey(authority)) {
-            awaitInFlightProbe(authority, base);
-        }
         JMeterThread user = JMeterContextService.getContext().getThread();
         if (user == null) {
-            return Boolean.TRUE.equals(knownOrigins.get(authority));
+            if (!knownOrigins.containsKey(originKey) && !areFollowingRedirect && frameDepth == 0) {
+                awaitInFlightProbe(originKey, base, null);
+            }
+            return Boolean.TRUE.equals(knownOrigins.get(originKey));
         }
         UserOriginChoices choices = USER_HTTP11_ORIGINS.get(user);
+        if (choices != null) {
+            Boolean existing = choices.getExisting(originKey);
+            if (existing != null) {
+                return existing;
+            }
+        }
+        if (!knownOrigins.containsKey(originKey) && !areFollowingRedirect && frameDepth == 0) {
+            awaitInFlightProbe(originKey, base, user);
+        }
         if (choices == null) {
             choices = USER_HTTP11_ORIGINS.computeIfAbsent(user, ignored -> {
                 Runnable cleanup = () -> USER_HTTP11_ORIGINS.remove(user);
@@ -289,15 +344,15 @@ public final class HTTPSamplerFactory {
                 return new UserOriginChoices();
             });
         }
-        return choices.getOrDecide(authority, knownOrigins);
+        return choices.getOrDecide(originKey, knownOrigins);
     }
 
-    private static void awaitInFlightProbe(String authority, HTTPSamplerBase base) {
-        if (TLS_PROBE_WAIT_MS <= 0) {
+    private static void awaitInFlightProbe(String originKey, HTTPSamplerBase base, JMeterThread user) {
+        if (TLS_PROBE_WAIT_MS <= 0 || IN_FLIGHT_TLS_PROBES.isEmpty()) {
             return;
         }
-        CompletableFuture<Boolean> probe = IN_FLIGHT_TLS_PROBES.get(authority);
-        if (probe == null || probe.isDone()) {
+        TlsProbe probe = IN_FLIGHT_TLS_PROBES.get(originKey);
+        if (probe == null || probe.future.isDone() || probe.isOwnedBy(user, Thread.currentThread())) {
             return;
         }
         long waitMs = TLS_PROBE_WAIT_MS;
@@ -306,7 +361,7 @@ public final class HTTPSamplerFactory {
             waitMs = connectTimeout;
         }
         try {
-            probe.get(waitMs, TimeUnit.MILLISECONDS);
+            probe.future.get(waitMs, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception ignored) {
@@ -317,25 +372,51 @@ public final class HTTPSamplerFactory {
     /**
      * Marks the current request as the in-flight ALPN discovery probe for {@code url} if this
      * origin has not been classified yet. Caller must pass the returned token to
-     * {@link #finishNegotiationProbe(URL, CompletableFuture, String, HTTPSamplerBase, HTTPSampleResult)}
+     * {@link #finishNegotiationProbe(URL, TlsProbe, String, HTTPSamplerBase, HTTPSampleResult)}
      * in a {@code finally} block.
      */
-    static CompletableFuture<Boolean> beginNegotiationProbe(String impl, HTTPSamplerBase base, URL url) {
+    static TlsProbe beginNegotiationProbe(String impl, HTTPSamplerBase base, URL url) {
         if (!negotiatesOverTls(impl, base, url)) {
             return null;
         }
-        String authority = url.getAuthority();
-        if (authority == null || tlsHttp11Origins().containsKey(authority)) {
+        String originKey = tlsOriginKey(url);
+        if (originKey == null || tlsHttp11Origins().containsKey(originKey)) {
             return null;
         }
-        CompletableFuture<Boolean> created = new CompletableFuture<>();
-        CompletableFuture<Boolean> existing = IN_FLIGHT_TLS_PROBES.putIfAbsent(authority, created);
+        TlsProbe created = new TlsProbe(
+                originKey, JMeterContextService.getContext().getThread(), Thread.currentThread());
+        TlsProbe existing = IN_FLIGHT_TLS_PROBES.putIfAbsent(originKey, created);
         return existing == null ? created : null;
+    }
+
+    /**
+     * Completes an active ALPN discovery probe as soon as the response head arrives (before body
+     * streaming, redirects, or embedded resource downloads).
+     */
+    static void completeEarlyTlsProbe(URL url, String protocolVersion, boolean hasAltSvc) {
+        if (url == null || protocolVersion == null || protocolVersion.isEmpty() || IN_FLIGHT_TLS_PROBES.isEmpty()) {
+            return;
+        }
+        String originKey = tlsOriginKey(url);
+        if (originKey == null) {
+            return;
+        }
+        TlsProbe probe = IN_FLIGHT_TLS_PROBES.get(originKey);
+        if (probe == null) {
+            return;
+        }
+        ConcurrentMap<String, Boolean> knownOrigins = tlsHttp11Origins();
+        boolean isHttp11Only = protocolVersion.startsWith("HTTP/1.") && !hasAltSvc; //$NON-NLS-1$
+        if (knownOrigins.size() < MAX_TRACKED_TLS_ORIGINS || knownOrigins.containsKey(originKey)) {
+            knownOrigins.putIfAbsent(originKey, isHttp11Only);
+        }
+        IN_FLIGHT_TLS_PROBES.remove(originKey, probe);
+        probe.future.complete(isHttp11Only);
     }
 
     static void finishNegotiationProbe(
             URL url,
-            CompletableFuture<Boolean> probe,
+            TlsProbe probe,
             String impl,
             HTTPSamplerBase base,
             HTTPSampleResult result) {
@@ -345,13 +426,8 @@ public final class HTTPSamplerFactory {
             }
         } finally {
             if (probe != null) {
-                String authority = url.getAuthority();
-                if (authority != null) {
-                    IN_FLIGHT_TLS_PROBES.remove(authority, probe);
-                    probe.complete(Boolean.TRUE.equals(tlsHttp11Origins().get(authority)));
-                } else {
-                    probe.complete(Boolean.FALSE);
-                }
+                IN_FLIGHT_TLS_PROBES.remove(probe.originKey, probe);
+                probe.future.complete(Boolean.TRUE.equals(tlsHttp11Origins().get(probe.originKey)));
             }
         }
     }
@@ -365,18 +441,18 @@ public final class HTTPSamplerFactory {
         if (protocolVersion == null || protocolVersion.isEmpty() || !negotiatesOverTls(impl, base, url)) {
             return;
         }
-        String authority = url.getAuthority();
-        if (authority == null) {
+        String originKey = tlsOriginKey(url);
+        if (originKey == null) {
             return;
         }
         ConcurrentMap<String, Boolean> knownOrigins = tlsHttp11Origins();
-        if (knownOrigins.containsKey(authority) || knownOrigins.size() >= MAX_TRACKED_TLS_ORIGINS) {
+        if (knownOrigins.containsKey(originKey) || knownOrigins.size() >= MAX_TRACKED_TLS_ORIGINS) {
             return;
         }
         if (protocolVersion.startsWith("HTTP/1.")) { //$NON-NLS-1$
             recordNegotiatedProtocol(impl, base, url, protocolVersion, result.getResponseHeaders());
         } else {
-            knownOrigins.putIfAbsent(authority, Boolean.FALSE);
+            knownOrigins.putIfAbsent(originKey, Boolean.FALSE);
         }
     }
 
@@ -389,20 +465,20 @@ public final class HTTPSamplerFactory {
         if (protocolVersion == null || protocolVersion.isEmpty() || !negotiatesOverTls(impl, base, url)) {
             return;
         }
-        String authority = url.getAuthority();
-        if (authority == null) {
+        String originKey = tlsOriginKey(url);
+        if (originKey == null) {
             return;
         }
         ConcurrentMap<String, Boolean> knownOrigins = tlsHttp11Origins();
-        if (knownOrigins.size() >= MAX_TRACKED_TLS_ORIGINS && !knownOrigins.containsKey(authority)) {
+        if (knownOrigins.size() >= MAX_TRACKED_TLS_ORIGINS && !knownOrigins.containsKey(originKey)) {
             return;
         }
         if (protocolVersion.startsWith("HTTP/1.") //$NON-NLS-1$
                 && (responseHeaders == null
                         || !responseHeaders.toLowerCase(Locale.ROOT).contains("alt-svc:"))) { //$NON-NLS-1$
-            knownOrigins.putIfAbsent(authority, Boolean.TRUE);
+            knownOrigins.putIfAbsent(originKey, Boolean.TRUE);
         } else {
-            knownOrigins.putIfAbsent(authority, Boolean.FALSE);
+            knownOrigins.putIfAbsent(originKey, Boolean.FALSE);
         }
     }
 

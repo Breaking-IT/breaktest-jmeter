@@ -209,6 +209,35 @@ class HTTPSamplerCleartextRoutingTest {
         assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, HTTPS_URL));
     }
 
+    @Test
+    void inFlightProbeNeverBlocksOwnerRedirectsOrEmbeddedResourcesAndNormalizesOriginKey() {
+        newUser();
+        HTTPSamplerProxy negotiated = sampler("");
+        String impl = negotiated.getImplementation();
+        URL withDefaultPort = url("https://user:pass@LOCALHOST:443/a");
+        assertEquals("localhost:443", HTTPSamplerFactory.tlsOriginKey(HTTPS_URL));
+        assertEquals("localhost:443", HTTPSamplerFactory.tlsOriginKey(withDefaultPort));
+
+        var probe = HTTPSamplerFactory.beginNegotiationProbe(impl, negotiated, HTTPS_URL);
+        try {
+            long start = System.nanoTime();
+            // Owner's own embedded resource and redirect must not self-wait on its own probe.
+            assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, HTTPS_URL, false, 1));
+            assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, HTTPS_URL, true, 0));
+            assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, withDefaultPort, false, 0));
+            long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue(elapsedMs < 200, "Probing user must never wait on its own probe, took " + elapsedMs + "ms");
+
+            // Early completion resolves the origin before resultProcessing finishes.
+            HTTPSamplerFactory.completeEarlyTlsProbe(HTTPS_URL, "HTTP/1.1", false);
+            assertTrue(probe.future.isDone());
+            newUser();
+            assertTrue(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, withDefaultPort, false, 0));
+        } finally {
+            HTTPSamplerFactory.finishNegotiationProbe(HTTPS_URL, probe, impl, negotiated, null);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {HTTPSamplerBase.HTTP_PROTOCOL_DEFAULT, HTTPSamplerBase.HTTP_PROTOCOL_NEGOTIATE})
     void negotiatedCleartextSampleDoesNotStartAsyncClient(String protocol) throws Exception {

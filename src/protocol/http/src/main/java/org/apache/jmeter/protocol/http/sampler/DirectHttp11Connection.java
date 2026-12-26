@@ -99,19 +99,17 @@ final class DirectHttp11Connection {
     }
 
     private boolean isSocketAlive() {
+        if (readPos < readLimit) {
+            // Unexpected buffered data on an idle socket: treat as dirty/stale.
+            return false;
+        }
         int savedTimeout = currentSoTimeoutMs;
         try {
             socket.setSoTimeout(1);
-            int b = in.read();
-            if (b == -1) {
-                return false;
-            }
-            if (readPos == readLimit) {
-                readPos = 0;
-                readLimit = 0;
-            }
-            readBuf[readLimit++] = (byte) b;
-            return true;
+            // Any readable byte or EOF on an idle HTTP/1.1 connection means the server sent
+            // unsolicited data (e.g. 408 Request Timeout) or closed the socket.
+            in.read();
+            return false;
         } catch (SocketTimeoutException expected) {
             return true;
         } catch (IOException e) {
@@ -229,13 +227,36 @@ final class DirectHttp11Connection {
         writePos = pos;
     }
 
-    void appendIso88591(String s) {
+    void appendHeaderValue(String s) {
         int len = s.length();
         ensureWriteCapacity(len);
         byte[] buf = writeBuf;
         int pos = writePos;
         for (int i = 0; i < len; i++) {
-            buf[pos++] = (byte) (s.charAt(i) & 0xFF);
+            char c = s.charAt(i);
+            if (c == '\r' || c == '\n' || (c < 0x20 && c != '\t') || c == 0x7F) {
+                buf[pos++] = ' ';
+            } else if (c > 0xFF) {
+                buf[pos++] = '?';
+            } else {
+                buf[pos++] = (byte) c;
+            }
+        }
+        writePos = pos;
+    }
+
+    void appendHeaderName(String s) {
+        int len = s.length();
+        ensureWriteCapacity(len);
+        byte[] buf = writeBuf;
+        int pos = writePos;
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c <= 0x20 || c >= 0x7F) {
+                buf[pos++] = '?';
+            } else {
+                buf[pos++] = (byte) c;
+            }
         }
         writePos = pos;
     }
@@ -269,20 +290,26 @@ final class DirectHttp11Connection {
         private DirectHttp11Connection single;
         private Map<String, Deque<DirectHttp11Connection>> multi;
 
-        synchronized DirectHttp11Connection borrow(boolean https, String host, int port,
-                int validateAfterInactivityMs) {
-            while (true) {
-                DirectHttp11Connection conn = null;
-                DirectHttp11Connection s = single;
-                if (s != null && s.matches(https, host, port)) {
-                    single = null;
-                    conn = s;
-                } else if (multi != null && !multi.isEmpty()) {
-                    Deque<DirectHttp11Connection> deque = multi.get(originKey(https, host, port));
-                    if (deque != null && !deque.isEmpty()) {
-                        conn = deque.pollFirst();
-                    }
+        private synchronized DirectHttp11Connection pollCandidate(boolean https, String host, int port) {
+            DirectHttp11Connection s = single;
+            if (s != null && s.matches(https, host, port)) {
+                single = null;
+                return s;
+            }
+            if (multi != null && !multi.isEmpty()) {
+                Deque<DirectHttp11Connection> deque = multi.get(originKey(https, host, port));
+                if (deque != null && !deque.isEmpty()) {
+                    return deque.pollFirst();
                 }
+            }
+            return null;
+        }
+
+        DirectHttp11Connection borrow(boolean https, String host, int port, int validateAfterInactivityMs) {
+            while (true) {
+                // Pop under monitor, then run potentially blocking validation/close outside monitor
+                // so JDK 21 virtual threads never pin carrier threads during socket I/O.
+                DirectHttp11Connection conn = pollCandidate(https, host, port);
                 if (conn == null) {
                     return null;
                 }
@@ -293,36 +320,50 @@ final class DirectHttp11Connection {
             }
         }
 
-        synchronized void release(DirectHttp11Connection conn) {
-            if (single == null && (multi == null || multi.isEmpty())) {
-                single = conn;
+        void release(DirectHttp11Connection conn) {
+            if (conn.readPos < conn.readLimit) {
+                // Unexpected trailing bytes in buffer; close instead of pooling.
+                conn.closeQuietly();
                 return;
             }
-            if (multi == null) {
-                multi = new HashMap<>(4);
+            synchronized (this) {
+                if (single == null && (multi == null || multi.isEmpty())) {
+                    single = conn;
+                    return;
+                }
+                if (multi == null) {
+                    multi = new HashMap<>(4);
+                }
+                if (single != null) {
+                    multi.computeIfAbsent(originKey(single.https, single.host, single.port),
+                            ignored -> new ArrayDeque<>(4)).addFirst(single);
+                    single = null;
+                }
+                multi.computeIfAbsent(originKey(conn.https, conn.host, conn.port),
+                        ignored -> new ArrayDeque<>(4)).addFirst(conn);
             }
-            if (single != null) {
-                multi.computeIfAbsent(originKey(single.https, single.host, single.port),
-                        ignored -> new ArrayDeque<>(4)).addFirst(single);
-                single = null;
-            }
-            multi.computeIfAbsent(originKey(conn.https, conn.host, conn.port),
-                    ignored -> new ArrayDeque<>(4)).addFirst(conn);
         }
 
-        synchronized void closeAll() {
-            if (single != null) {
-                single.closeQuietly();
+        void closeAll() {
+            DirectHttp11Connection detachedSingle;
+            Map<String, Deque<DirectHttp11Connection>> detachedMulti;
+            synchronized (this) {
+                detachedSingle = single;
                 single = null;
+                detachedMulti = multi;
+                multi = null;
             }
-            if (multi != null) {
-                for (Deque<DirectHttp11Connection> deque : multi.values()) {
+            if (detachedSingle != null) {
+                detachedSingle.closeQuietly();
+            }
+            if (detachedMulti != null) {
+                for (Deque<DirectHttp11Connection> deque : detachedMulti.values()) {
                     for (DirectHttp11Connection c : deque) {
                         c.closeQuietly();
                     }
                     deque.clear();
                 }
-                multi.clear();
+                detachedMulti.clear();
             }
         }
 

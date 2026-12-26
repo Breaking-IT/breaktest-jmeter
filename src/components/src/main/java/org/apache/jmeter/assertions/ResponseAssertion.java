@@ -98,10 +98,17 @@ public class ResponseAssertion extends AbstractScopedAssertion implements Serial
     private static final boolean USE_JAVA_REGEX = !JMeterUtils.getPropDefault(
             "jmeter.regex.engine", "oro").equalsIgnoreCase("oro");
 
-    private transient String cachedPatternString;
-    private transient Pattern cachedOroPattern;
-    private transient java.util.regex.Pattern cachedJavaPattern;
-    private transient boolean cachedPatternLiteral;
+    private static final int MAX_ASSERTION_PATTERN_CACHE = 16;
+
+    private record CachedAssertionPattern(
+            String source,
+            boolean literal,
+            Pattern oroPattern,
+            java.util.regex.Pattern javaPattern) {
+    }
+
+    private transient volatile CachedAssertionPattern singleCachedPattern;
+    private transient volatile java.util.concurrent.ConcurrentHashMap<String, CachedAssertionPattern> multiCachedPatterns;
 
     public ResponseAssertion() {
         setProperty(new CollectionProperty(TEST_STRINGS, new ArrayList<String>()));
@@ -408,40 +415,63 @@ public class ResponseAssertion extends AbstractScopedAssertion implements Serial
         return result;
     }
 
+    private CachedAssertionPattern lookupPatternCache(String pattern) {
+        CachedAssertionPattern single = singleCachedPattern;
+        if (single != null && pattern.equals(single.source())) {
+            return single;
+        }
+        var multi = multiCachedPatterns;
+        return multi != null ? multi.get(pattern) : null;
+    }
+
+    private void storePatternCache(CachedAssertionPattern entry) {
+        CachedAssertionPattern single = singleCachedPattern;
+        if (single == null || entry.source().equals(single.source())) {
+            singleCachedPattern = entry;
+            return;
+        }
+        var multi = multiCachedPatterns;
+        if (multi == null) {
+            multi = new java.util.concurrent.ConcurrentHashMap<>(4);
+            multi.put(single.source(), single);
+            multiCachedPatterns = multi;
+        }
+        if (multi.size() < MAX_ASSERTION_PATTERN_CACHE || multi.containsKey(entry.source())) {
+            multi.put(entry.source(), entry);
+        }
+        singleCachedPattern = entry;
+    }
+
     private boolean isLiteralPatternCached(String pattern) {
-        if (pattern.equals(cachedPatternString)) {
-            return cachedPatternLiteral;
+        CachedAssertionPattern cached = lookupPatternCache(pattern);
+        if (cached != null) {
+            return cached.literal();
         }
         boolean literal = isLiteralPattern(pattern);
-        cachedPatternString = pattern;
-        cachedPatternLiteral = literal;
-        cachedOroPattern = null;
-        cachedJavaPattern = null;
+        storePatternCache(new CachedAssertionPattern(pattern, literal, null, null));
         return literal;
     }
 
     private Pattern getCachedOroPattern(String pattern) {
-        if (pattern.equals(cachedPatternString) && cachedOroPattern != null) {
-            return cachedOroPattern;
+        CachedAssertionPattern cached = lookupPatternCache(pattern);
+        if (cached != null && cached.oroPattern() != null) {
+            return cached.oroPattern();
         }
         Pattern compiled = JMeterUtils.getPatternCache()
                 .getPattern(pattern, Perl5Compiler.READ_ONLY_MASK);
-        cachedPatternString = pattern;
-        cachedPatternLiteral = false;
-        cachedOroPattern = compiled;
-        cachedJavaPattern = null;
+        storePatternCache(new CachedAssertionPattern(
+                pattern, false, compiled, cached != null ? cached.javaPattern() : null));
         return compiled;
     }
 
     private java.util.regex.Pattern getCachedJavaPattern(String pattern) {
-        if (pattern.equals(cachedPatternString) && cachedJavaPattern != null) {
-            return cachedJavaPattern;
+        CachedAssertionPattern cached = lookupPatternCache(pattern);
+        if (cached != null && cached.javaPattern() != null) {
+            return cached.javaPattern();
         }
         java.util.regex.Pattern compiled = JMeterUtils.compilePattern(pattern);
-        cachedPatternString = pattern;
-        cachedPatternLiteral = false;
-        cachedJavaPattern = compiled;
-        cachedOroPattern = null;
+        storePatternCache(new CachedAssertionPattern(
+                pattern, false, cached != null ? cached.oroPattern() : null, compiled));
         return compiled;
     }
 

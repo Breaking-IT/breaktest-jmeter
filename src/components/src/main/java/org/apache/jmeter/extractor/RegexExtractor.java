@@ -76,11 +76,15 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
     private static final boolean USE_JAVA_REGEX = !JMeterUtils.getPropDefault(
             "jmeter.regex.engine", "oro").equalsIgnoreCase("oro");
 
+    private record CachedRegexPattern(
+            String source,
+            boolean useJava,
+            java.util.regex.Pattern javaPattern,
+            Pattern oroPattern) {
+    }
+
     private transient List<Object> template;
-    private transient String cachedRegex;
-    private transient boolean cachedUseJava;
-    private transient java.util.regex.Pattern cachedJavaPattern;
-    private transient Pattern cachedOroPattern;
+    private transient volatile CachedRegexPattern cachedPattern;
 
     /**
      * One match as shown by the regular expression tester.
@@ -146,34 +150,37 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
     }
 
     private boolean isJavaRegexEquivalentCached(String regex) {
-        if (regex.equals(cachedRegex)) {
-            return cachedUseJava;
+        CachedRegexPattern cached = cachedPattern;
+        if (cached != null && regex.equals(cached.source())) {
+            return cached.useJava();
         }
         boolean equiv = isJavaRegexEquivalent(regex);
-        cachedRegex = regex;
-        cachedUseJava = equiv;
-        cachedJavaPattern = null;
-        cachedOroPattern = null;
+        cachedPattern = new CachedRegexPattern(regex, equiv, null, null);
         return equiv;
     }
 
     private Pattern getCachedOroPattern(String regex) {
-        if (regex.equals(cachedRegex) && cachedOroPattern != null) {
-            return cachedOroPattern;
+        CachedRegexPattern cached = cachedPattern;
+        if (cached != null && regex.equals(cached.source()) && cached.oroPattern() != null) {
+            return cached.oroPattern();
         }
         Pattern compiled = JMeterUtils.getPatternCache().getPattern(regex, Perl5Compiler.READ_ONLY_MASK);
-        cachedRegex = regex;
-        cachedOroPattern = compiled;
+        boolean useJava = cached != null && regex.equals(cached.source()) && cached.useJava();
+        java.util.regex.Pattern javaPat = cached != null && regex.equals(cached.source())
+                ? cached.javaPattern() : null;
+        cachedPattern = new CachedRegexPattern(regex, useJava, javaPat, compiled);
         return compiled;
     }
 
     private java.util.regex.Pattern getCachedJavaPattern(String regex) {
-        if (regex.equals(cachedRegex) && cachedJavaPattern != null) {
-            return cachedJavaPattern;
+        CachedRegexPattern cached = cachedPattern;
+        if (cached != null && regex.equals(cached.source()) && cached.javaPattern() != null) {
+            return cached.javaPattern();
         }
         java.util.regex.Pattern compiled = JMeterUtils.compilePattern(regex);
-        cachedRegex = regex;
-        cachedJavaPattern = compiled;
+        boolean useJava = cached != null && regex.equals(cached.source()) ? cached.useJava() : true;
+        Pattern oroPat = cached != null && regex.equals(cached.source()) ? cached.oroPattern() : null;
+        cachedPattern = new CachedRegexPattern(regex, useJava, compiled, oroPat);
         return compiled;
     }
 

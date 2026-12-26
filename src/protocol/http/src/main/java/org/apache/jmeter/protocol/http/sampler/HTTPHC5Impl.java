@@ -889,12 +889,12 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
             log.debug("Start : sample {} method {} followingRedirect {} depth {}",
                     url, method, areFollowingRedirect, frameDepth);
         }
-        if (DirectHttp11Client.isEligible(testElement, url, method, areFollowingRedirect, RETRY_COUNT)) {
+        if (DirectHttp11Client.isEligible(testElement, url, method, areFollowingRedirect)) {
             directInterrupted = false;
             return DirectHttp11Client.sample(
                     this, testElement, url, method, areFollowingRedirect, frameDepth,
                     DISABLE_DEFAULT_UA, IDLE_TIMEOUT, VALIDITY_AFTER_INACTIVITY_TIMEOUT,
-                    TIME_TO_LIVE, REQUEST_SENT_RETRY_ENABLED);
+                    TIME_TO_LIVE, RETRY_COUNT, REQUEST_SENT_RETRY_ENABLED);
         }
         JMeterVariables jMeterVariables = JMeterContextService.getContext().getVariables();
 
@@ -1688,10 +1688,33 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
             if (clientState != null) {
                 clientState.setProxyAuthExchange(null);
             }
-            jMeterVariables.remove(JMETER_VARIABLE_USER_TOKEN);
+            if (jMeterVariables != null) {
+                jMeterVariables.remove(JMETER_VARIABLE_USER_TOKEN);
+            }
             ((JsseSSLManager) SSLManager.getInstance()).resetContext();
             resetStateOnThreadGroupIteration.set(false);
         }
+    }
+
+    static void resetCurrentUserStateIfNeeded(JMeterVariables jMeterVariables) {
+        if (!resetStateOnThreadGroupIteration.get()) {
+            return;
+        }
+        JMeterThread owner = JMeterContextService.getContext().getThread();
+        Map<HttpClientKey, HttpClientState> clients = owner != null
+                ? HTTPCLIENTS_CACHE_PER_USER.get(owner)
+                : HTTPCLIENTS_CACHE_PER_THREAD_AND_HTTPCLIENTKEY.get();
+        if (clients != null) {
+            synchronized (clients) {
+                closeCurrentConnections(clients);
+            }
+        }
+        DirectHttp11Client.closeCurrentUserConnections();
+        if (jMeterVariables != null) {
+            jMeterVariables.remove(JMETER_VARIABLE_USER_TOKEN);
+        }
+        ((JsseSSLManager) SSLManager.getInstance()).resetContext();
+        resetStateOnThreadGroupIteration.set(false);
     }
 
     /**
@@ -1701,6 +1724,7 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
             Map<HttpClientKey, ? extends HttpClientState> mapHttpClientPerHttpClientKey) {
         for (HttpClientState clientState :
                 mapHttpClientPerHttpClientKey.values()) {
+            clientState.setProxyAuthExchange(null);
             PoolingHttpClientConnectionManager poolingHttpClientConnectionManager = clientState.getConnectionManager();
             poolingHttpClientConnectionManager.closeExpired();
             poolingHttpClientConnectionManager.closeIdle(TimeValue.ofMicroseconds(1L));
