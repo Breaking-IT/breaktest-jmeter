@@ -77,6 +77,28 @@ public class JsseSSLManager extends SSLManager {
     private static final boolean SHARED_SESSION_CONTEXT =
         JMeterUtils.getPropDefault("https.sessioncontext.shared",false); // $NON-NLS-1$
 
+    // Use native BoringSSL TLS via Conscrypt when available for lower HTTPS/TLS CPU usage
+    private static final boolean NATIVE_TLS_ENABLED =
+        JMeterUtils.getPropDefault("https.native_tls", true); // $NON-NLS-1$
+
+    private static final Provider NATIVE_TLS_PROVIDER = initNativeTlsProvider();
+
+    private static Provider initNativeTlsProvider() {
+        if (!NATIVE_TLS_ENABLED) {
+            return null;
+        }
+        try {
+            if (org.conscrypt.Conscrypt.isAvailable()) {
+                Provider provider = org.conscrypt.Conscrypt.newProviderBuilder().build();
+                log.info("Using native TLS provider: {}", provider.getName());
+                return provider;
+            }
+        } catch (Throwable t) {
+            log.debug("Native TLS provider (Conscrypt) unavailable, falling back to JDK SunJSSE", t);
+        }
+        return null;
+    }
+
     /**
      * Characters per second, used to slow down sockets
      */
@@ -497,8 +519,11 @@ public class JsseSSLManager extends SSLManager {
     private SSLContext createContext(KeyStore trustStore, boolean lenientTrust, boolean bindClientIdentity,
             JmeterKeyStore keys, String clientAlias) throws GeneralSecurityException {
         SSLContext context;
+        boolean useNativeTls = pro == null && lenientTrust && NATIVE_TLS_PROVIDER != null;
         if (pro != null) {
             context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL, pro); // $NON-NLS-1$
+        } else if (useNativeTls) {
+            context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL, NATIVE_TLS_PROVIDER); // $NON-NLS-1$
         } else {
             context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL); // $NON-NLS-1$
         }
@@ -545,7 +570,8 @@ public class JsseSSLManager extends SSLManager {
         }
 
         TrustManager[] trustmanagers = trustManagersFor(trustStore, lenientTrust, bindClientIdentity);
-        context.init(newManagers, trustmanagers, nextSecureRandom());
+        // BoringSSL uses lock-free native RAND_bytes when SecureRandom is null; SunJSSE uses our striped pool.
+        context.init(newManagers, trustmanagers, useNativeTls ? null : nextSecureRandom());
         if (log.isDebugEnabled()){
             String[] dCiphers = context.getSocketFactory().getDefaultCipherSuites();
             String[] sCiphers = context.getSocketFactory().getSupportedCipherSuites();

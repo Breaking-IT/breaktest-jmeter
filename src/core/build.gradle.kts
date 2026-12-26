@@ -87,6 +87,9 @@ dependencies {
     implementation("org.glassfish.jaxb:txw2") {
         because("IndentingXMLStreamWriter is needed to indent the generated XML")
     }
+    implementation("org.conscrypt:conscrypt-openjdk-uber") {
+        because("Native BoringSSL TLS provider lowers CPU usage on high-RPS HTTPS and TLS handshakes")
+    }
     implementation("com.fasterxml.woodstox:woodstox-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing")
