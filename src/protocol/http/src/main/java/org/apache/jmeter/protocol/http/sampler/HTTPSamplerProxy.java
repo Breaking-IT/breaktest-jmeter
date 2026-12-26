@@ -54,7 +54,10 @@ public class HTTPSamplerProxy extends HTTPSamplerBase implements Interruptible, 
         sseMatches = new java.util.ArrayList<>();
     }
 
-    public boolean isSseEnabled() { return getPropertyAsBoolean(SSE_ENABLED, false); }
+    public boolean isSseEnabled() {
+        org.apache.jmeter.testelement.property.JMeterProperty prop = getPropertyOrNull(SSE_ENABLED);
+        return prop != null && prop.getBooleanValue();
+    }
     public void setSseEnabled(boolean value) { setProperty(SSE_ENABLED, value, false); }
     public String getSseSessionName() { return getPropertyAsString(SSE_SESSION, "sse"); }
     public void setSseSessionName(String value) { setProperty(SSE_SESSION, value, "sse"); }

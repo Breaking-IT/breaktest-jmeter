@@ -1363,6 +1363,9 @@ public abstract class AbstractTestElement implements TestElement, Serializable, 
         }
         SharedPropertyMap view = sharedView();
         if (view != null) {
+            if (view.overlay.isEmpty() && !mayHaveTemporaryProperties()) {
+                return;
+            }
             // Shared base properties are never mutated in place, so only the
             // per-thread overlay needs recovery: merged config properties
             // (temporary) are dropped, the remaining per-thread properties
