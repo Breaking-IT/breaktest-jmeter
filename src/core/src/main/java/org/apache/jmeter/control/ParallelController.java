@@ -67,6 +67,11 @@ public class ParallelController extends GenericController implements Serializabl
     }
 
     @Override
+    public boolean runsChildrenConcurrently() {
+        return true;
+    }
+
+    @Override
     public Sampler next() {
         if (samplerReturned) {
             // The marker has already been handed out for this pass. Return null

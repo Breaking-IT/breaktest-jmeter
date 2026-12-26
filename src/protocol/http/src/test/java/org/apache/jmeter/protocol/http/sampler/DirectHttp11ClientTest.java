@@ -135,6 +135,43 @@ class DirectHttp11ClientTest {
     }
 
     @Test
+    void largePostDoesNotGrowPooledWriteBuffer() throws Exception {
+        String payload = "x".repeat(1024 * 1024);
+        List<Integer> ports = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                ports.add(exchange.getRemoteAddress().getPort());
+                String expected = "POST".equals(exchange.getRequestMethod()) ? payload : "";
+                String received = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(expected.equals(received) ? 204 : 400, -1);
+            }
+        });
+        server.start();
+        try {
+            newVirtualUser();
+            int port = server.getAddress().getPort();
+            HTTPSamplerProxy post = http11Sampler(port, "/");
+            post.setMethod(HTTPConstants.POST);
+            post.setPostBodyRaw(true);
+            post.addNonEncodedArgument("", payload, "");
+            HTTPSampleResult result = (HTTPSampleResult) post.sample();
+            assertEquals("204", result.getResponseCode());
+            assertTrue(result.getSentBytes() > payload.length());
+            assertEquals("204", http11Sampler(port, "/").sample().getResponseCode());
+            assertEquals(ports.get(0), ports.get(1));
+            DirectHttp11Connection conn = DirectHttp11Client.currentUserPool().borrow(false, "127.0.0.1", port, -1);
+            try {
+                assertTrue(conn.writeBuf.length < payload.length(), "Upload retained by pooled connection");
+            } finally {
+                conn.closeQuietly();
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void keepAliveReusesConnectionWithinUserAndIsolatesAcrossUsers() throws Exception {
         List<Integer> remotePorts = new CopyOnWriteArrayList<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

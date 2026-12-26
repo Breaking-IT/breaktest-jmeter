@@ -78,6 +78,11 @@ public class TestCompiler implements HashTreeTraverser {
             new IdentityHashMap<>();
 
     private final HashTree testTree;
+    private boolean hasConcurrentControllers;
+
+    boolean hasConcurrentControllers() {
+        return hasConcurrentControllers;
+    }
 
     public TestCompiler(HashTree testTree) {
         this.testTree = testTree;
@@ -181,6 +186,9 @@ public class TestCompiler implements HashTreeTraverser {
     /** {@inheritDoc} */
     @Override
     public void addNode(Object node, HashTree subTree) {
+        if (node instanceof Controller controller && controller.runsChildrenConcurrently()) {
+            hasConcurrentControllers = true;
+        }
         stack.addLast((TestElement) node);
     }
 

@@ -315,6 +315,13 @@ public class JMeterThread implements Runnable, Interruptible {
     private final Map<Object, Runnable> threadCleanupActions = new ConcurrentHashMap<>();
     private final Map<Object, Runnable> userCleanupActions = new ConcurrentHashMap<>();
 
+    /**
+     * @return whether this user's compiled plan includes controllers that run children concurrently
+     */
+    public boolean hasConcurrentControllers() {
+        return compiler.hasConcurrentControllers();
+    }
+
     public JMeterThread(HashTree test, JMeterThreadMonitor monitor, ListenerNotifier note) {
         this(test, monitor, note, false);
     }

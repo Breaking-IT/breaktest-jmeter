@@ -320,8 +320,8 @@ public abstract class SSLManager {
 
     /**
      * Experimental: {@code https.tls_provider=conscrypt} runs TLS on Conscrypt (BoringSSL) when its
-     * jar is on the class path and its native library loads on this platform; anything else,
-     * including the default {@code jdk}, uses the JDK's own TLS.
+     * native library loads on this platform. An explicit {@code jdk} disables native TLS.
+     * With no explicit provider, JsseSSLManager selects the provider for each context.
      */
     private static Provider tlsProvider() {
         String name = JMeterUtils.getPropDefault("https.tls_provider", "jdk"); // $NON-NLS-1$

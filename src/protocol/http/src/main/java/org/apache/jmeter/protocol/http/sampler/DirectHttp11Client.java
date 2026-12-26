@@ -146,7 +146,12 @@ final class DirectHttp11Client {
             return false;
         }
         var context = JMeterContextService.getContext();
-        if (base.isConcurrentDwn() || context.isRecording()) {
+        // Choose HC5 before the first sequential request so parallel branches can reuse
+        // its connection and share the same per-user route limit and lease timeout.
+        JMeterThread owner = context.getThread();
+        if (base.isConcurrentDwn() || context.isRecording() || context.isParallelWorker()
+                || (owner != null && owner.hasConcurrentControllers())
+                || base.getMaxConnectionsPerHost() > 0 || base.getConnectionAvailabilityTimeout() >= 0) {
             return false;
         }
         return isSupportedMethodAndBody(base, method, areFollowingRedirect);
@@ -212,7 +217,7 @@ final class DirectHttp11Client {
         THREAD_LOCAL_POOL.remove();
     }
 
-    private static UserPool currentUserPool() {
+    static UserPool currentUserPool() {
         JMeterThread owner = JMeterContextService.getContext().getThread();
         if (owner == null) {
             return THREAD_LOCAL_POOL.get();
@@ -333,7 +338,7 @@ final class DirectHttp11Client {
                     conn.ensureSoTimeout(responseTimeoutMs);
                 }
 
-                // Serialize HTTP/1.1 request directly into conn.writeBuf.
+                // Serialize headers into the reusable connection buffer.
                 RequestWriteInfo writeInfo = writeRequest(
                         conn, requestTarget, method, host, port, defaultPort,
                         useKeepAlive, disableDefaultUa, sse, headerManager, cookieHeader,
@@ -353,8 +358,17 @@ final class DirectHttp11Client {
                 capturedRequestHeaderCount = writeInfo.nonCookieHeaderCount;
                 capturedRequestHeaderNormLen = writeInfo.nonCookieHeaderNormLen;
 
+                int bodyLength = bodyBytes == null ? 0 : bodyBytes.length;
+                // Coalesce small writes without growing the pooled buffer to the size of an upload.
+                boolean separateBody = bodyLength > conn.writeBuf.length - conn.writePos;
+                if (!separateBody && bodyLength > 0) {
+                    conn.appendBytes(bodyBytes);
+                }
                 try {
-                    conn.out.write(conn.writeBuf, 0, writeInfo.totalBytesWritten);
+                    conn.out.write(conn.writeBuf, 0, conn.writePos);
+                    if (separateBody) {
+                        conn.out.write(bodyBytes);
+                    }
                     conn.out.flush();
                 } catch (IOException writeFailure) {
                     conn.closeQuietly();
@@ -365,7 +379,7 @@ final class DirectHttp11Client {
                     throw writeFailure;
                 }
 
-                res.setSentBytes(writeInfo.totalBytesWritten);
+                res.setSentBytes((long) conn.writePos + (separateBody ? bodyLength : 0));
 
                 try {
                     parsed = readStatusAndHeaders(conn, cookieManager != null);
@@ -587,16 +601,14 @@ final class DirectHttp11Client {
     }
 
     private static final class RequestWriteInfo {
-        final int totalBytesWritten;
         final byte[] rawNonCookieHeaders;
         final int nonCookieHeaderCount;
         final int nonCookieHeaderNormLen;
         final String manualCookie;
         final boolean userRequestedClose;
 
-        RequestWriteInfo(int totalBytesWritten, byte[] rawNonCookieHeaders, int nonCookieHeaderCount,
+        RequestWriteInfo(byte[] rawNonCookieHeaders, int nonCookieHeaderCount,
                 int nonCookieHeaderNormLen, String manualCookie, boolean userRequestedClose) {
-            this.totalBytesWritten = totalBytesWritten;
             this.rawNonCookieHeaders = rawNonCookieHeaders;
             this.nonCookieHeaderCount = nonCookieHeaderCount;
             this.nonCookieHeaderNormLen = nonCookieHeaderNormLen;
@@ -760,12 +772,8 @@ final class DirectHttp11Client {
 
         conn.appendCrlf();
 
-        if (bodyBytes != null && bodyBytes.length > 0) {
-            conn.appendBytes(bodyBytes);
-        }
-
         return new RequestWriteInfo(
-                conn.writePos, rawNonCookie, nonCookieCount, nonCookieNormLen, manualCookie, userRequestedClose);
+                rawNonCookie, nonCookieCount, nonCookieNormLen, manualCookie, userRequestedClose);
     }
 
     private static boolean containsCloseToken(String value) {

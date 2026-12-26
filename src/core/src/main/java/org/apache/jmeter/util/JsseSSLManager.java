@@ -79,7 +79,8 @@ public class JsseSSLManager extends SSLManager {
 
     // Use native BoringSSL TLS via Conscrypt when available for lower HTTPS/TLS CPU usage
     private static final boolean NATIVE_TLS_ENABLED =
-        JMeterUtils.getPropDefault("https.native_tls", true); // $NON-NLS-1$
+        JMeterUtils.getPropDefault("https.native_tls", true) // $NON-NLS-1$
+            && !"jdk".equalsIgnoreCase(JMeterUtils.getPropDefault("https.tls_provider", "")); // $NON-NLS-1$
 
     private static final Provider NATIVE_TLS_PROVIDER = initNativeTlsProvider();
 

@@ -78,7 +78,6 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
 
     private record CachedRegexPattern(
             String source,
-            boolean useJava,
             java.util.regex.Pattern javaPattern,
             Pattern oroPattern) {
     }
@@ -136,7 +135,7 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
 
         String regex = getRegex();
         boolean foundMatch;
-        if (USE_JAVA_REGEX || isJavaRegexEquivalentCached(regex)) {
+        if (USE_JAVA_REGEX) {
             foundMatch = extractWithJavaRegex(previousResult, vars, refName, matchNumber, regex);
         } else {
             foundMatch = extractWithOroRegex(previousResult, vars, refName, matchNumber, regex);
@@ -149,26 +148,13 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
         }
     }
 
-    private boolean isJavaRegexEquivalentCached(String regex) {
-        CachedRegexPattern cached = cachedPattern;
-        if (cached != null && regex.equals(cached.source())) {
-            return cached.useJava();
-        }
-        boolean equiv = isJavaRegexEquivalent(regex);
-        cachedPattern = new CachedRegexPattern(regex, equiv, null, null);
-        return equiv;
-    }
-
     private Pattern getCachedOroPattern(String regex) {
         CachedRegexPattern cached = cachedPattern;
         if (cached != null && regex.equals(cached.source()) && cached.oroPattern() != null) {
             return cached.oroPattern();
         }
         Pattern compiled = JMeterUtils.getPatternCache().getPattern(regex, Perl5Compiler.READ_ONLY_MASK);
-        boolean useJava = cached != null && regex.equals(cached.source()) && cached.useJava();
-        java.util.regex.Pattern javaPat = cached != null && regex.equals(cached.source())
-                ? cached.javaPattern() : null;
-        cachedPattern = new CachedRegexPattern(regex, useJava, javaPat, compiled);
+        cachedPattern = new CachedRegexPattern(regex, null, compiled);
         return compiled;
     }
 
@@ -178,107 +164,8 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
             return cached.javaPattern();
         }
         java.util.regex.Pattern compiled = JMeterUtils.compilePattern(regex);
-        boolean useJava = cached != null && regex.equals(cached.source()) ? cached.useJava() : true;
-        Pattern oroPat = cached != null && regex.equals(cached.source()) ? cached.oroPattern() : null;
-        cachedPattern = new CachedRegexPattern(regex, useJava, compiled, oroPat);
+        cachedPattern = new CachedRegexPattern(regex, compiled, null);
         return compiled;
-    }
-
-    /**
-     * Returns true for a strict subset of regexes where {@code java.util.regex.Pattern} produces
-     * identical matches and capture groups to ORO Perl5, avoiding ORO's {@code toCharArray()} copy
-     * of the entire response body.
-     */
-    static boolean isJavaRegexEquivalent(String regex) {
-        if (regex == null || regex.isEmpty()) {
-            return false;
-        }
-        int len = regex.length();
-        int parenDepth = 0;
-        int i = 0;
-        while (i < len) {
-            char c = regex.charAt(i);
-            if (c == '\\') {
-                if (i + 1 >= len || !isSafeRegexEscape(regex.charAt(i + 1))) {
-                    return false;
-                }
-                i += 2;
-                continue;
-            }
-            if (c == '[') {
-                int end = parseSafeCharClassEnd(regex, i + 1);
-                if (end < 0) {
-                    return false;
-                }
-                i = end + 1;
-                continue;
-            }
-            if (c == '.' || c == '^' || c == '$' || c == '{' || c == '}') {
-                return false;
-            }
-            if (c == '(') {
-                if (i + 1 < len && regex.charAt(i + 1) == '?') {
-                    return false;
-                }
-                parenDepth++;
-            } else if (c == ')') {
-                if (--parenDepth < 0) {
-                    return false;
-                }
-            } else if ((c == '*' || c == '+' || c == '?')
-                    && i + 1 < len && regex.charAt(i + 1) == '+') {
-                // Reject possessive quantifiers (*+, ++, ?+), which ORO does not support.
-                return false;
-            }
-            i++;
-        }
-        return parenDepth == 0;
-    }
-
-    private static int parseSafeCharClassEnd(String regex, int start) {
-        int len = regex.length();
-        int i = start;
-        if (i < len && regex.charAt(i) == '^') {
-            i++;
-        }
-        if (i >= len || regex.charAt(i) == ']') {
-            return -1;
-        }
-        while (i < len) {
-            char c = regex.charAt(i);
-            if (c == '\\') {
-                if (i + 1 >= len || !isSafeClassEscape(regex.charAt(i + 1))) {
-                    return -1;
-                }
-                i += 2;
-                continue;
-            }
-            if (c == '[' || (c == '&' && i + 1 < len && regex.charAt(i + 1) == '&')) {
-                return -1;
-            }
-            if (c == ']') {
-                return i;
-            }
-            i++;
-        }
-        return -1;
-    }
-
-    // ORO handles Unicode word characters and digits where Java defaults to ASCII.
-    // Keep word and digit escapes (including their complements) on the configured engine.
-    private static boolean isSafeClassEscape(char c) {
-        return switch (c) {
-            case '\\', '-', ']', '[', '^', 't', 'n', 'r', '"', '\'', '/', '.' -> true;
-            default -> false;
-        };
-    }
-
-    private static boolean isSafeRegexEscape(char c) {
-        return switch (c) {
-            case '\\', 't', 'n', 'r', '"', '\'', '/', '.', '-', '_',
-                    '+', '*', '?', '(', ')', '[', ']', '{', '}', '^', '$', '|' -> true;
-            default -> false;
-        };
     }
 
     private boolean extractWithOroRegex(SampleResult previousResult, JMeterVariables vars,

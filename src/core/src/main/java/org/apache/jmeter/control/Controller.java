@@ -28,6 +28,13 @@ import org.apache.jmeter.testelement.TestElement;
  */
 public interface Controller extends TestElement {
     /**
+     * @return whether this controller can execute children concurrently within a virtual user
+     */
+    default boolean runsChildrenConcurrently() {
+        return false;
+    }
+
+    /**
      * Delivers the next Sampler or null
      *
      * @return org.apache.jmeter.samplers.Sampler or null
