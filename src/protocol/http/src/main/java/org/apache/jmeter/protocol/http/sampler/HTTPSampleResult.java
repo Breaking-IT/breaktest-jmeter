@@ -294,7 +294,7 @@ public class HTTPSampleResult extends SampleResult {
     @Override
     public String getDataEncodingNoDefault() {
         if (super.getDataEncodingNoDefault() == null && getContentType().startsWith("text/html")){ // $NON-NLS-1$
-            byte[] bytes=getResponseData();
+            byte[] bytes = getResponseDataPrefix(2000);
             // get the start of the file
             String prefix = new String(bytes, 0, Math.min(bytes.length, 2000), Charset.forName(DEFAULT_HTTP_ENCODING));
             // Preserve original case

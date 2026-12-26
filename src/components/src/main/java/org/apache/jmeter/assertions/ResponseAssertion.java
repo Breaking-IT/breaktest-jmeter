@@ -98,6 +98,11 @@ public class ResponseAssertion extends AbstractScopedAssertion implements Serial
     private static final boolean USE_JAVA_REGEX = !JMeterUtils.getPropDefault(
             "jmeter.regex.engine", "oro").equalsIgnoreCase("oro");
 
+    private transient String cachedPatternString;
+    private transient Pattern cachedOroPattern;
+    private transient java.util.regex.Pattern cachedJavaPattern;
+    private transient boolean cachedPatternLiteral;
+
     public ResponseAssertion() {
         setProperty(new CollectionProperty(TEST_STRINGS, new ArrayList<String>()));
     }
@@ -306,9 +311,9 @@ public class ResponseAssertion extends AbstractScopedAssertion implements Serial
         int testType = getTestType();
         boolean notTest = (NOT & testType) > 0;
         boolean orTest = (OR & testType) > 0;
-        boolean contains = isContainsType(); // do it once outside loop
-        boolean equals = isEqualsType();
-        boolean substring = isSubstringType();
+        boolean contains = (CONTAINS & testType) != 0;
+        boolean equals = (EQUALS & testType) != 0;
+        boolean substring = (SUBSTRING & testType) != 0;
 
         log.debug("Test Type Info: contains={}, notTest={}, orTest={}", contains, notTest, orTest);
 
@@ -323,38 +328,47 @@ public class ResponseAssertion extends AbstractScopedAssertion implements Serial
         }
 
         try {
-            // Get the Matcher for this thread
-            Perl5Matcher localMatcher = JMeterUtils.getMatcher();
+            // Fetch ORO matcher lazily only if a non-literal ORO regex is actually evaluated.
+            Perl5Matcher localMatcher = null;
             boolean hasTrue = false;
-            List<String> allCheckMessage = new ArrayList<>();
+            List<String> allCheckMessage = null;
             for (JMeterProperty jMeterProperty : getTestStrings()) {
                 String stringPattern = jMeterProperty.getStringValue();
                 boolean found;
                 if (contains) {
-                    if (USE_JAVA_REGEX) {
-                        found = containsWithJavaRegex(toCheck, stringPattern);
+                    if (isLiteralPatternCached(stringPattern)) {
+                        found = toCheck.contains(stringPattern);
+                    } else if (USE_JAVA_REGEX) {
+                        found = getCachedJavaPattern(stringPattern).matcher(toCheck).find();
                     } else {
-                        Pattern pattern = JMeterUtils.getPatternCache()
-                                .getPattern(stringPattern, Perl5Compiler.READ_ONLY_MASK);
-                        found = localMatcher.contains(toCheck, pattern);
+                        if (localMatcher == null) {
+                            localMatcher = JMeterUtils.getMatcher();
+                        }
+                        found = localMatcher.contains(toCheck, getCachedOroPattern(stringPattern));
                     }
                 } else if (equals) {
                     found = toCheck.equals(stringPattern);
                 } else if (substring) {
                     found = toCheck.contains(stringPattern);
                 } else { // this is the old `matches` part which means `isMatchType()` is true
-                    if (USE_JAVA_REGEX) {
-                        found = matchesWithJavaRegex(toCheck, stringPattern);
+                    if (isLiteralPatternCached(stringPattern)) {
+                        found = toCheck.equals(stringPattern);
+                    } else if (USE_JAVA_REGEX) {
+                        found = getCachedJavaPattern(stringPattern).matcher(toCheck).matches();
                     } else {
-                        Pattern pattern = JMeterUtils.getPatternCache()
-                                .getPattern(stringPattern, Perl5Compiler.READ_ONLY_MASK);
-                        found = localMatcher.matches(toCheck, pattern);
+                        if (localMatcher == null) {
+                            localMatcher = JMeterUtils.getMatcher();
+                        }
+                        found = localMatcher.matches(toCheck, getCachedOroPattern(stringPattern));
                     }
                 }
                 boolean pass = notTest ? !found : found;
                 if (orTest) {
                     if (!pass) {
                         log.debug("Failed: {}", stringPattern);
+                        if (allCheckMessage == null) {
+                            allCheckMessage = new ArrayList<>();
+                        }
                         allCheckMessage.add(getFailText(stringPattern, toCheck));
                     } else {
                         hasTrue=true;
@@ -380,7 +394,7 @@ public class ResponseAssertion extends AbstractScopedAssertion implements Serial
                 String customMsg = getCustomFailureMessage();
                 if (StringUtilities.isEmpty(customMsg)) {
                     result.setFailureMessage(
-                            allCheckMessage.stream()
+                            allCheckMessage == null ? "" : allCheckMessage.stream()
                                     .collect(Collectors.joining("\t", "", "\t")));
                 } else {
                     result.setFailureMessage(customMsg);
@@ -394,12 +408,59 @@ public class ResponseAssertion extends AbstractScopedAssertion implements Serial
         return result;
     }
 
-    private static boolean matchesWithJavaRegex(String toCheck, String stringPattern) {
-        return JMeterUtils.compilePattern(stringPattern).matcher(toCheck).matches();
+    private boolean isLiteralPatternCached(String pattern) {
+        if (pattern.equals(cachedPatternString)) {
+            return cachedPatternLiteral;
+        }
+        boolean literal = isLiteralPattern(pattern);
+        cachedPatternString = pattern;
+        cachedPatternLiteral = literal;
+        cachedOroPattern = null;
+        cachedJavaPattern = null;
+        return literal;
     }
 
-    private static boolean containsWithJavaRegex(String toCheck, String stringPattern) {
-        return JMeterUtils.compilePattern(stringPattern).matcher(toCheck).find();
+    private Pattern getCachedOroPattern(String pattern) {
+        if (pattern.equals(cachedPatternString) && cachedOroPattern != null) {
+            return cachedOroPattern;
+        }
+        Pattern compiled = JMeterUtils.getPatternCache()
+                .getPattern(pattern, Perl5Compiler.READ_ONLY_MASK);
+        cachedPatternString = pattern;
+        cachedPatternLiteral = false;
+        cachedOroPattern = compiled;
+        cachedJavaPattern = null;
+        return compiled;
+    }
+
+    private java.util.regex.Pattern getCachedJavaPattern(String pattern) {
+        if (pattern.equals(cachedPatternString) && cachedJavaPattern != null) {
+            return cachedJavaPattern;
+        }
+        java.util.regex.Pattern compiled = JMeterUtils.compilePattern(pattern);
+        cachedPatternString = pattern;
+        cachedPatternLiteral = false;
+        cachedJavaPattern = compiled;
+        cachedOroPattern = null;
+        return compiled;
+    }
+
+    /**
+     * Returns true when {@code pattern} contains no regex metacharacters, so both Perl5 ORO and
+     * {@code java.util.regex} treat it as a plain case-sensitive literal substring/exact match.
+     */
+    static boolean isLiteralPattern(String pattern) {
+        for (int i = 0; i < pattern.length(); i++) {
+            switch (pattern.charAt(i)) {
+                case '\\', '^', '$', '.', '|', '?', '*', '+', '(', ')', '[', ']', '{', '}' -> {
+                    return false;
+                }
+                default -> {
+                    // literal character
+                }
+            }
+        }
+        return true;
     }
 
     private String getStringToCheck(SampleResult response) {

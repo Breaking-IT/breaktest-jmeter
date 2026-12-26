@@ -144,6 +144,31 @@ public object ResponseDecoderRegistry {
     }
 
     /**
+     * Decodes at most [maxBytes] of the response payload using the registered streaming decoder,
+     * avoiding full decompression when only a small prefix (such as an HTML meta header) is needed.
+     */
+    @JvmStatic
+    @Throws(IOException::class)
+    public fun decodePrefix(encoding: String?, data: ByteArray?, maxBytes: Int): ByteArray {
+        if (encoding.isNullOrEmpty() || data == null || data.isEmpty() || maxBytes <= 0) {
+            return data ?: ByteArray(0)
+        }
+        val decoder = decoders[encoding] ?: decoders[encoding.lowercase(Locale.ROOT)] ?: return data
+        val out = ByteArray(maxBytes)
+        var offset = 0
+        decoder.decodeStream(java.io.ByteArrayInputStream(data)).use { stream ->
+            while (offset < maxBytes) {
+                val n = stream.read(out, offset, maxBytes - offset)
+                if (n < 0) {
+                    break
+                }
+                offset += n
+            }
+        }
+        return if (offset == out.size) out else out.copyOf(offset)
+    }
+
+    /**
      * Creates a decompressing InputStream that wraps the given input stream using the decoder
      * registered for the specified encoding.
      *

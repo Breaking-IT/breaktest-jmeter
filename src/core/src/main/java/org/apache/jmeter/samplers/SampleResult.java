@@ -345,6 +345,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
         private transient boolean jMeterVariablesSet;
         private transient List<TestElementPathEntry> sourceTestElementPath = Collections.emptyList();
         private transient long decompressedResponseDataSize = -1;
+        private transient byte[] decodedResponseData;
     }
 
     /**
@@ -374,6 +375,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
     private void resetDecompressedResponseDataSize() {
         if (metadata != null) {
             metadata.decompressedResponseDataSize = -1;
+            metadata.decodedResponseData = null;
         }
     }
 
@@ -905,8 +907,12 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
             return EMPTY_BA;
         }
         if (contentEncoding != null && responseData.length > 0) {
+            if (metadata != null && metadata.decodedResponseData != null) {
+                return metadata.decodedResponseData;
+            }
             try {
                 byte[] decoded = ResponseDecoderRegistry.decode(contentEncoding, responseData);
+                metadata().decodedResponseData = decoded;
                 setDecompressedResponseDataSize(decoded.length);
                 return decoded;
             } catch (IOException e) {
@@ -914,6 +920,24 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
             }
         }
         return responseData;
+    }
+
+    protected byte[] getResponseDataPrefix(int maxBytes) {
+        if (responseData == null) {
+            return EMPTY_BA;
+        }
+        if (contentEncoding == null || responseData.length == 0) {
+            return responseData;
+        }
+        if (metadata != null && metadata.decodedResponseData != null) {
+            return metadata.decodedResponseData;
+        }
+        try {
+            return ResponseDecoderRegistry.decodePrefix(contentEncoding, responseData, maxBytes);
+        } catch (IOException e) {
+            log.warn("Failed to decompress response data prefix", e);
+            return responseData;
+        }
     }
 
     /**
@@ -983,36 +1007,14 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
      *
      * @param ct - content type (may be null)
      */
-    public void setEncodingAndType(String ct){
+    public void setEncodingAndType(String ct) {
         if (ct != null) {
-            // Extract charset and store as DataEncoding
-            // N.B. The meta tag:
-            // <META http-equiv="content-type" content="text/html; charset=foobar">
-            // is now processed by HTTPSampleResult#getDataEncodingWithDefault
-            final String charsetPrefix = "charset="; // $NON-NLS-1$
-            int cset = ct.toLowerCase(java.util.Locale.ENGLISH).indexOf(charsetPrefix);
-            if (cset >= 0) {
-                String charSet = ct.substring(cset + charsetPrefix.length());
-                // handle: ContentType: text/plain; charset=ISO-8859-1; format=flowed
-                int semiColon = charSet.indexOf(';');
-                if (semiColon >= 0) {
-                    charSet=charSet.substring(0, semiColon);
-                }
-                // Remove quotes, allowing for a missing closing quote
-                if (charSet.startsWith("\"") || charSet.startsWith("'")) { // $NON-NLS-1$
-                    String quote = charSet.substring(0, 1);
-                    charSet = charSet.substring(1);
-                    if (charSet.endsWith(quote)) {
-                        charSet = charSet.substring(0, charSet.length() - 1);
-                    }
-                }
-                setDataEncoding(charSet);
+            ContentTypeEncodingCache.Parsed parsed =
+                    ContentTypeEncodingCache.parse(ct, NON_BINARY_TYPES, BINARY_TYPES);
+            if (parsed.charset() != null) {
+                setDataEncoding(parsed.charset());
             }
-            if (isBinaryType(ct)) {
-                setDataType(BINARY);
-            } else {
-                setDataType(TEXT);
-            }
+            setDataType(parsed.binary() ? BINARY : TEXT);
         }
     }
 
@@ -1022,19 +1024,8 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
      * @param ct content type
      * @return true if content-type is of type binary.
      */
-    public static boolean isBinaryType(String ct){
-        String contentType = ct.toLowerCase(java.util.Locale.ENGLISH);
-        for (String entry : NON_BINARY_TYPES){
-            if (contentType.startsWith(entry)){
-                return false;
-            }
-        }
-        for (String binaryType : BINARY_TYPES) {
-            if (contentType.startsWith(binaryType)) {
-                return true;
-            }
-        }
-        return false;
+    public static boolean isBinaryType(String ct) {
+        return ContentTypeEncodingCache.isBinaryType(ct, NON_BINARY_TYPES, BINARY_TYPES);
     }
 
     /**
@@ -1987,6 +1978,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
         }
         try {
             byte[] decoded = ResponseDecoderRegistry.decode(contentEncoding, responseData);
+            metadata().decodedResponseData = decoded;
             setDecompressedResponseDataSize(decoded.length);
             return decoded.length;
         } catch (IOException e) {

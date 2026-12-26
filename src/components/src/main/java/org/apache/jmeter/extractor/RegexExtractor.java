@@ -25,6 +25,7 @@ import java.util.regex.Matcher;
 import java.util.regex.PatternSyntaxException;
 
 import org.apache.jmeter.processor.PostProcessor;
+import org.apache.jmeter.readiness.evidence.ReadinessRecorder;
 import org.apache.jmeter.samplers.SampleResult;
 import org.apache.jmeter.testelement.AbstractScopedTestElement;
 import org.apache.jmeter.testelement.schema.PropertiesAccessor;
@@ -76,6 +77,10 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
             "jmeter.regex.engine", "oro").equalsIgnoreCase("oro");
 
     private transient List<Object> template;
+    private transient String cachedRegex;
+    private transient boolean cachedUseJava;
+    private transient java.util.regex.Pattern cachedJavaPattern;
+    private transient Pattern cachedOroPattern;
 
     /**
      * One match as shown by the regular expression tester.
@@ -125,25 +130,155 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
             vars.put(refName, defaultValue);
         }
 
+        String regex = getRegex();
         boolean foundMatch;
-        if (USE_JAVA_REGEX) {
-            foundMatch = extractWithJavaRegex(previousResult, vars, refName, matchNumber);
+        if (USE_JAVA_REGEX || isJavaRegexEquivalentCached(regex)) {
+            foundMatch = extractWithJavaRegex(previousResult, vars, refName, matchNumber, regex);
         } else {
-            foundMatch = extractWithOroRegex(previousResult, vars, refName, matchNumber);
+            foundMatch = extractWithOroRegex(previousResult, vars, refName, matchNumber, regex);
         }
-        ExtractorEvidence.outcome(this, foundMatch, getRegex(), ExtractorEvidence.literalPrefix(getRegex()));
+        if (ReadinessRecorder.isActive()) {
+            ExtractorEvidence.outcome(this, foundMatch, regex, ExtractorEvidence.literalPrefix(regex));
+        }
         if (!foundMatch && isFailOnNoMatch()) {
             ExtractorFailure.failOnNoMatch(previousResult, getName(), refName);
         }
     }
 
-    private boolean extractWithOroRegex(SampleResult previousResult, JMeterVariables vars, String refName, int matchNumber) {
+    private boolean isJavaRegexEquivalentCached(String regex) {
+        if (regex.equals(cachedRegex)) {
+            return cachedUseJava;
+        }
+        boolean equiv = isJavaRegexEquivalent(regex);
+        cachedRegex = regex;
+        cachedUseJava = equiv;
+        cachedJavaPattern = null;
+        cachedOroPattern = null;
+        return equiv;
+    }
+
+    private Pattern getCachedOroPattern(String regex) {
+        if (regex.equals(cachedRegex) && cachedOroPattern != null) {
+            return cachedOroPattern;
+        }
+        Pattern compiled = JMeterUtils.getPatternCache().getPattern(regex, Perl5Compiler.READ_ONLY_MASK);
+        cachedRegex = regex;
+        cachedOroPattern = compiled;
+        return compiled;
+    }
+
+    private java.util.regex.Pattern getCachedJavaPattern(String regex) {
+        if (regex.equals(cachedRegex) && cachedJavaPattern != null) {
+            return cachedJavaPattern;
+        }
+        java.util.regex.Pattern compiled = JMeterUtils.compilePattern(regex);
+        cachedRegex = regex;
+        cachedJavaPattern = compiled;
+        return compiled;
+    }
+
+    /**
+     * Returns true for a strict subset of regexes where {@code java.util.regex.Pattern} produces
+     * identical matches and capture groups to ORO Perl5, avoiding ORO's {@code toCharArray()} copy
+     * of the entire response body.
+     */
+    static boolean isJavaRegexEquivalent(String regex) {
+        if (regex == null || regex.isEmpty()) {
+            return false;
+        }
+        int len = regex.length();
+        int parenDepth = 0;
+        int i = 0;
+        while (i < len) {
+            char c = regex.charAt(i);
+            if (c == '\\') {
+                if (i + 1 >= len || !isSafeRegexEscape(regex.charAt(i + 1))) {
+                    return false;
+                }
+                i += 2;
+                continue;
+            }
+            if (c == '[') {
+                int end = parseSafeCharClassEnd(regex, i + 1);
+                if (end < 0) {
+                    return false;
+                }
+                i = end + 1;
+                continue;
+            }
+            if (c == '.' || c == '^' || c == '$' || c == '{' || c == '}') {
+                return false;
+            }
+            if (c == '(') {
+                if (i + 1 < len && regex.charAt(i + 1) == '?') {
+                    return false;
+                }
+                parenDepth++;
+            } else if (c == ')') {
+                if (--parenDepth < 0) {
+                    return false;
+                }
+            } else if ((c == '*' || c == '+' || c == '?')
+                    && i + 1 < len && regex.charAt(i + 1) == '+') {
+                // Reject possessive quantifiers (*+, ++, ?+), which ORO does not support.
+                return false;
+            }
+            i++;
+        }
+        return parenDepth == 0;
+    }
+
+    private static int parseSafeCharClassEnd(String regex, int start) {
+        int len = regex.length();
+        int i = start;
+        if (i < len && regex.charAt(i) == '^') {
+            i++;
+        }
+        if (i >= len || regex.charAt(i) == ']') {
+            return -1;
+        }
+        while (i < len) {
+            char c = regex.charAt(i);
+            if (c == '\\') {
+                if (i + 1 >= len || !isSafeClassEscape(regex.charAt(i + 1))) {
+                    return -1;
+                }
+                i += 2;
+                continue;
+            }
+            if (c == '[' || (c == '&' && i + 1 < len && regex.charAt(i + 1) == '&')) {
+                return -1;
+            }
+            if (c == ']') {
+                return i;
+            }
+            i++;
+        }
+        return -1;
+    }
+
+    private static boolean isSafeClassEscape(char c) {
+        return switch (c) {
+            case '\\', '-', ']', '[', '^', 'd', 'D', 'w', 'W', 't', 'n', 'r', '"', '\'', '/', '.' -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean isSafeRegexEscape(char c) {
+        return switch (c) {
+            case '\\', 'd', 'D', 'w', 'W', 't', 'n', 'r', '"', '\'', '/', '.', '-', '_',
+                    '+', '*', '?', '(', ')', '[', ']', '{', '}', '^', '$', '|' -> true;
+            default -> false;
+        };
+    }
+
+    private boolean extractWithOroRegex(SampleResult previousResult, JMeterVariables vars,
+            String refName, int matchNumber, String regex) {
         Perl5Matcher matcher = JMeterUtils.getMatcher();
-        String regex = getRegex();
         Pattern pattern = null;
         boolean foundMatch = false;
         try {
-            pattern = JMeterUtils.getPatternCache().getPattern(regex, Perl5Compiler.READ_ONLY_MASK);
+            pattern = getCachedOroPattern(regex);
             List<MatchResult> matches = processMatches(pattern, regex, previousResult, matchNumber, vars);
             int prevCount = 0;
             String prevString = vars.get(refName + REF_MATCH_NR);
@@ -206,12 +341,12 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
         return foundMatch;
     }
 
-    private boolean extractWithJavaRegex(SampleResult previousResult, JMeterVariables vars, String refName, int matchNumber) {
-        String regex = getRegex();
+    private boolean extractWithJavaRegex(SampleResult previousResult, JMeterVariables vars,
+            String refName, int matchNumber, String regex) {
         java.util.regex.Pattern pattern = null;
         boolean foundMatch = false;
         try {
-            pattern = JMeterUtils.compilePattern(regex);
+            pattern = getCachedJavaPattern(regex);
             List<java.util.regex.MatchResult> matches = processMatches(pattern, previousResult, matchNumber, vars);
             int prevCount = 0;
             String prevString = vars.get(refName + REF_MATCH_NR);
@@ -475,6 +610,10 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
     }
 
     private String generateResult(MatchResult match) {
+        if (template.size() == 1 && template.get(0) instanceof Integer i) {
+            String value = match.group(i);
+            return value == null ? "null" : value;
+        }
         StringBuilder result = new StringBuilder();
         for (Object obj : template) {
             if(log.isDebugEnabled()) {
@@ -491,6 +630,10 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
     }
 
     private String generateResult(java.util.regex.MatchResult match) {
+        if (template.size() == 1 && template.get(0) instanceof Integer i) {
+            String value = match.group(i);
+            return value == null ? "null" : value;
+        }
         StringBuilder result = new StringBuilder();
         for (Object obj : template) {
             if(log.isDebugEnabled()) {

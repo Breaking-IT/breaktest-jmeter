@@ -22,6 +22,8 @@ import org.apiguardian.api.API
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
 
@@ -33,15 +35,26 @@ import java.util.zip.InflaterInputStream
  */
 @API(status = API.Status.INTERNAL, since = "6.0.0")
 public class DeflateDecoder : ResponseDecoder {
+    private val poolCapacity = maxOf(16, Runtime.getRuntime().availableProcessors() * 2)
+    private val zlibPool = ArrayBlockingQueue<Inflater>(poolCapacity)
+    private val rawPool = ArrayBlockingQueue<Inflater>(poolCapacity)
+
     override val encodings: List<String>
         get() = listOf("deflate")
 
     override fun decode(compressed: ByteArray): ByteArray {
-        // Try with ZLIB wrapper first
+        val zlibResult = tryInflateDirect(compressed, nowrap = false)
+        if (zlibResult != null) {
+            return zlibResult
+        }
+        val rawResult = tryInflateDirect(compressed, nowrap = true)
+        if (rawResult != null) {
+            return rawResult
+        }
+        // Fallback preserves exact JDK InflaterInputStream error types and messages on invalid inputs.
         return try {
             decompressWithInflater(compressed, nowrap = false)
         } catch (e: IOException) {
-            // If that fails, try with NO_WRAP for raw DEFLATE
             decompressWithInflater(compressed, nowrap = true)
         }
     }
@@ -51,6 +64,51 @@ public class DeflateDecoder : ResponseDecoder {
         // The fallback to raw DEFLATE is only available in the byte array version
         // since we cannot retry with a stream without buffering it first.
         return InflaterInputStream(input)
+    }
+
+    private fun tryInflateDirect(compressed: ByteArray, nowrap: Boolean): ByteArray? {
+        if (compressed.isEmpty()) {
+            return null
+        }
+        val pool = if (nowrap) rawPool else zlibPool
+        val inflater = pool.poll() ?: Inflater(nowrap)
+        var reusable = true
+        try {
+            inflater.setInput(compressed, 0, compressed.size)
+            val initialSize = minOf(1024 * 1024, maxOf(256, compressed.size * 3))
+            var out = ByteArray(initialSize)
+            var outLen = 0
+            while (!inflater.finished()) {
+                if (outLen == out.size) {
+                    val newSize = out.size + (out.size ushr 1)
+                    if (newSize <= out.size) {
+                        return null
+                    }
+                    out = out.copyOf(newSize)
+                }
+                val n = inflater.inflate(out, outLen, out.size - outLen)
+                if (n > 0) {
+                    outLen += n
+                } else if (inflater.needsInput() || inflater.needsDictionary()) {
+                    return null
+                }
+            }
+            return if (outLen == out.size) out else out.copyOf(outLen)
+        } catch (_: DataFormatException) {
+            return null
+        } catch (t: Throwable) {
+            reusable = false
+            throw t
+        } finally {
+            if (reusable) {
+                inflater.reset()
+                if (!pool.offer(inflater)) {
+                    inflater.end()
+                }
+            } else {
+                inflater.end()
+            }
+        }
     }
 
     /**
