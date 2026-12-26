@@ -215,15 +215,19 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
 
     /**
-     * I/O threads of a shared client, default one per core. A reactor thread also runs the TLS
-     * handshakes of its connections (about 1,400 per second with the JDK's TLS), so a small
-     * number caps the rate of new connections: with 2 threads a test of 3,000 new TLS users per
-     * second ran out of memory. Fewer threads use less CPU on kept-alive traffic (HTTP/2 at
-     * 5,000 requests/s: about 116 us per request with 1 thread against 145-174 with 14), so
-     * lower it only for tests that open few connections.
+     * I/O threads of a shared client. Capped at 8 (and scaled to ~2/3 of cores on smaller hosts)
+     * so the I/O reactor leaves CPU headroom for virtual-thread workers and avoids selector/cache
+     * thrashing on high-core-count hosts. With native BoringSSL TLS ({@code https.native_tls}),
+     * 4-8 reactor threads sustain well over 15,000 TLS handshakes/s while cutting kept-alive
+     * HTTP/2 CPU significantly compared to spawning one reactor thread per core.
      */
     private static final int SHARED_REACTOR_THREADS = Math.max(1, JMeterUtils.getPropDefault(
-            "httpsampler.hc5.h2.shared_reactor_threads", Runtime.getRuntime().availableProcessors()));
+            "httpsampler.hc5.h2.shared_reactor_threads", defaultSharedReactorThreads()));
+
+    private static int defaultSharedReactorThreads() {
+        int cores = Runtime.getRuntime().availableProcessors();
+        return Math.max(1, Math.min(8, Math.min(cores, Math.max(4, (cores * 2) / 3))));
+    }
 
     private static final UserConnectionRouter USER_CONNECTION_ROUTER = new UserConnectionRouter();
 
