@@ -84,6 +84,10 @@ public class JsseSSLManager extends SSLManager {
 
     private static final Provider NATIVE_TLS_PROVIDER = initNativeTlsProvider();
 
+    // On JDK 21-23 Conscrypt's blocking SSLSocket reads pin virtual-thread carriers.
+    // SSLEngine transports perform their own socket I/O outside Conscrypt's monitors.
+    private static final boolean NATIVE_SOCKET_SUPPORTED = Runtime.version().feature() >= 24;
+
     private static Provider initNativeTlsProvider() {
         if (!NATIVE_TLS_ENABLED) {
             return null;
@@ -166,6 +170,7 @@ public class JsseSSLManager extends SSLManager {
 
     private static final class UserContext {
         private SSLContext context;
+        private SSLContext engineContext;
     }
 
     /**
@@ -240,6 +245,15 @@ public class JsseSSLManager extends SSLManager {
      *             when constructing the context fails
      */
     public SSLContext getContext() throws GeneralSecurityException {
+        return getContext(false);
+    }
+
+    /** Returns the current user's context for transports that drive an SSLEngine directly. */
+    public SSLContext getEngineContext() throws GeneralSecurityException {
+        return getContext(true);
+    }
+
+    private SSLContext getContext(boolean engine) throws GeneralSecurityException {
         JMeterThread owner = JMeterContextService.getContext().getThread();
         if (owner != null) {
             UserContext state = userContexts.computeIfAbsent(owner, ignored -> {
@@ -250,6 +264,12 @@ public class JsseSSLManager extends SSLManager {
                 return new UserContext();
             });
             synchronized (state) {
+                if (engine && !NATIVE_SOCKET_SUPPORTED && NATIVE_TLS_PROVIDER != null && pro == null) {
+                    if (state.engineContext == null) {
+                        state.engineContext = createContext(getTrustStore(), true, false, getKeyStore(), null, true);
+                    }
+                    return state.engineContext;
+                }
                 if (state.context == null) {
                     state.context = createContext();
                 }
@@ -431,7 +451,11 @@ public class JsseSSLManager extends SSLManager {
     /** Store instances and manager identity isolate configuration generations. */
     public record AsyncClientIdentity(JsseSSLManager manager, JmeterKeyStore keys, KeyStore trustStore, String alias) {
         public SSLContext createContext() throws GeneralSecurityException {
-            return manager.createContext(trustStore, true, true, keys, alias);
+            return manager.createContext(trustStore, true, true, keys, alias, true);
+        }
+
+        public SSLContext createSocketContext() throws GeneralSecurityException {
+            return manager.createContext(trustStore, true, true, keys, alias, NATIVE_SOCKET_SUPPORTED);
         }
 
         public SSLContext createQuicContext() throws GeneralSecurityException {
@@ -439,12 +463,12 @@ public class JsseSSLManager extends SSLManager {
         }
 
         public SSLContext createContextWithTrustStore(KeyStore trusted) throws GeneralSecurityException {
-            return manager.createContext(trusted, false, true, keys, alias);
+            return manager.createContext(trusted, false, true, keys, alias, false);
         }
     }
 
     private SSLContext createContext(KeyStore trustStore, boolean lenientTrust) throws GeneralSecurityException {
-        return createContext(trustStore, lenientTrust, false, getKeyStore(), null);
+        return createContext(trustStore, lenientTrust, false, getKeyStore(), null, NATIVE_SOCKET_SUPPORTED);
     }
 
     private static SecureRandom nextSecureRandom() {
@@ -518,9 +542,9 @@ public class JsseSSLManager extends SSLManager {
     }
 
     private SSLContext createContext(KeyStore trustStore, boolean lenientTrust, boolean bindClientIdentity,
-            JmeterKeyStore keys, String clientAlias) throws GeneralSecurityException {
+            JmeterKeyStore keys, String clientAlias, boolean allowNative) throws GeneralSecurityException {
         SSLContext context;
-        boolean useNativeTls = pro == null && lenientTrust && NATIVE_TLS_PROVIDER != null;
+        boolean useNativeTls = allowNative && pro == null && lenientTrust && NATIVE_TLS_PROVIDER != null;
         if (pro != null) {
             context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL, pro); // $NON-NLS-1$
         } else if (useNativeTls) {

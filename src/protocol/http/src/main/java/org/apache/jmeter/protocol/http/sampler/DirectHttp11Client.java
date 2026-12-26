@@ -544,7 +544,7 @@ final class DirectHttp11Client {
             DirectTlsStream tls = null;
             String tlsProtocol = null;
             if (https) {
-                SSLContext sslContext = ((JsseSSLManager) SSLManager.getInstance()).getContext();
+                SSLContext sslContext = ((JsseSSLManager) SSLManager.getInstance()).getEngineContext();
                 // Drive SSLEngine directly over the plain JDK socket so blocking I/O never runs
                 // inside ConscryptEngineSocket's synchronized readLock (prevents JDK 21 pinning).
                 tls = DirectTlsStream.connect(sslContext, raw, host, port);

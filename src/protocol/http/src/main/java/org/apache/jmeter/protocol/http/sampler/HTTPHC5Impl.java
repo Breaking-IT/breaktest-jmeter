@@ -1496,7 +1496,7 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
             }
             Registry<ConnectionSocketFactory> registry = RegistryBuilder.<ConnectionSocketFactory> create().
                     register("https", (key.clientIdentity == null ? new LazyLayeredConnectionSocketFactoryHC5()
-                            : new LazyLayeredConnectionSocketFactoryHC5(key.clientIdentity.createContext()))).
+                            : new LazyLayeredConnectionSocketFactoryHC5(key.clientIdentity.createSocketContext()))).
                     register("http", CONNECTION_SOCKET_FACTORY).
                     build();
 

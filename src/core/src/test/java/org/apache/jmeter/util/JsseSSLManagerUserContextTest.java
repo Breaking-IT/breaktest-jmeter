@@ -93,6 +93,29 @@ class JsseSSLManagerUserContextTest {
     }
 
     @Test
+    void socketAndEngineContextsFollowUserResets() throws GeneralSecurityException {
+        JsseSSLManager manager = (JsseSSLManager) SSLManager.getInstance();
+        JMeterContextService.getContext().setThread(emptyUser());
+        try {
+            SSLContext engine = manager.getEngineContext();
+            SSLContext socket = manager.getContext();
+            assertSame(engine, manager.getEngineContext());
+            assertSame(socket, manager.getContext());
+            if (Runtime.version().feature() < 24 && "Conscrypt".equals(engine.getProvider().getName())
+                    && JMeterUtils.getPropDefault("https.tls_provider", "").isEmpty()) {
+                assertNotSame(engine, socket);
+                assertEquals(SSLContext.getDefault().getProvider(), socket.getProvider());
+            }
+            manager.resetContext();
+            assertNotSame(engine, manager.getEngineContext());
+            assertNotSame(socket, manager.getContext());
+        } finally {
+            manager.resetContext();
+            JMeterContextService.getContext().clear();
+        }
+    }
+
+    @Test
     void concurrentWorkersShareContextButUsersAndResetsDoNot() throws Exception {
         JsseSSLManager manager = (JsseSSLManager) SSLManager.getInstance();
         JMeterThread first = emptyUser();
