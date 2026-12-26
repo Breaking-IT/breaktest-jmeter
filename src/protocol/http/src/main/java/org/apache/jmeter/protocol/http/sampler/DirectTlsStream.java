@@ -46,7 +46,8 @@ import org.apache.jmeter.protocol.http.sampler.hc.LazyLayeredConnectionSocketFac
  *
  * <p>Avoids {@code ConscryptEngineSocket}'s {@code synchronized (readLock)} around blocking socket
  * reads, which pins JDK 21-23 virtual-thread carrier threads and can starve parallel branches on
- * low-core hosts, while still letting BoringSSL operate on direct buffers without per-call copies.
+ * low-core hosts. Each active connection holds ~54 KB of direct buffers (reused across connections
+ * up to {@code MAX_POOLED_BUFFERS} idle sets) plus a 16 KB heap scratch array for plain socket I/O.
  */
 final class DirectTlsStream implements Closeable {
 
@@ -154,7 +155,11 @@ final class DirectTlsStream implements Closeable {
         SSLParameters params = engine.getSSLParameters();
         params.setEndpointIdentificationAlgorithm(null);
         if (isSniHostname(host)) {
-            params.setServerNames(List.of(new SNIHostName(host)));
+            try {
+                params.setServerNames(List.of(new SNIHostName(host)));
+            } catch (IllegalArgumentException ignored) {
+                // Skip SNI for non-standard hostnames (e.g. underscores or trailing dots) just like SSLSocket.
+            }
         }
         engine.setSSLParameters(params);
         DirectTlsStream stream = new DirectTlsStream(engine, rawSocket);
@@ -185,6 +190,16 @@ final class DirectTlsStream implements Closeable {
     @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
+            try {
+                engine.closeOutbound();
+            } catch (RuntimeException ignored) {
+                // Best-effort native TLS cleanup.
+            }
+            try {
+                engine.closeInbound();
+            } catch (SSLException | RuntimeException ignored) {
+                // Peer may have closed without close_notify; still releases native SSL* immediately.
+            }
             TlsBuffers b = buffers;
             buffers = null;
             releaseBuffers(b);
@@ -267,20 +282,23 @@ final class DirectTlsStream implements Closeable {
     }
 
     private boolean fillNetIn(TlsBuffers b) throws IOException {
-        b.netIn.compact();
-        if (!b.netIn.hasRemaining()) {
+        int availableSpace = b.netIn.capacity() - b.netIn.remaining();
+        if (availableSpace == 0) {
             ByteBuffer grown = ByteBuffer.allocateDirect(Math.max(b.netIn.capacity() * 2,
                     engine.getSession().getPacketBufferSize()));
-            b.netIn.flip();
             grown.put(b.netIn);
+            grown.flip();
             b.netIn = grown;
+            availableSpace = b.netIn.capacity() - b.netIn.remaining();
         }
-        int want = Math.min(b.netIn.remaining(), b.ioScratch.length);
+        int want = Math.min(availableSpace, b.ioScratch.length);
+        // Read into heap scratch BEFORE modifying netIn so a SocketTimeoutException (such as the
+        // 1ms idle-liveness probe) leaves netIn untouched in read mode.
         int n = rawIn.read(b.ioScratch, 0, want);
         if (n == -1) {
-            b.netIn.flip();
             return false;
         }
+        b.netIn.compact();
         b.netIn.put(b.ioScratch, 0, n);
         b.netIn.flip();
         return true;
@@ -402,8 +420,13 @@ final class DirectTlsStream implements Closeable {
                     throw new SSLException("TLS engine is closed");
                 }
                 flushNetOut(b, false);
-                if (result.getHandshakeStatus() == HandshakeStatus.NEED_TASK) {
+                HandshakeStatus hs = result.getHandshakeStatus();
+                if (hs == HandshakeStatus.NEED_TASK) {
                     runDelegatedTasks();
+                } else if (hs == HandshakeStatus.NEED_UNWRAP || hs == HandshakeStatus.NEED_UNWRAP_AGAIN) {
+                    unwrapHandshake();
+                } else if (result.bytesConsumed() == 0 && result.bytesProduced() == 0) {
+                    throw new SSLException("TLS engine made no progress during write: " + hs);
                 }
             }
         }

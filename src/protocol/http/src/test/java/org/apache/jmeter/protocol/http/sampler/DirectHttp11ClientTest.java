@@ -29,9 +29,11 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -39,6 +41,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPOutputStream;
+
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
 
 import org.apache.jmeter.control.LoopController;
 import org.apache.jmeter.protocol.http.control.AuthManager;
@@ -59,10 +64,13 @@ import org.apache.jorphan.util.JOrphanUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
 
 /**
  * Unit tests for {@link DirectHttp11Client} covering keep-alive reuse, per-user isolation,
@@ -502,6 +510,66 @@ class DirectHttp11ClientTest {
             // Intentionally close immediately after promising keep-alive to simulate server idle close.
         } catch (IOException ignored) {
             // Test server cleanup.
+        }
+    }
+
+    @Test
+    void httpsKeepAliveReusesSocketAfterIdleValidationProbe(@TempDir Path dir) throws Exception {
+        Path store = dir.resolve("server.p12");
+        Process keytool = new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
+                "-genkeypair", "-alias", "server", "-keyalg", "RSA", "-storetype", "PKCS12",
+                "-keystore", store.toString(), "-storepass", "password", "-keypass", "password",
+                "-dname", "CN=localhost", "-validity", "2")
+                .redirectErrorStream(true).start();
+        assertEquals(0, keytool.waitFor(), new String(keytool.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+        KeyStore keys = KeyStore.getInstance("PKCS12");
+        try (InputStream in = Files.newInputStream(store)) {
+            keys.load(in, "password".toCharArray());
+        }
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(keys, "password".toCharArray());
+        SSLContext tls = SSLContext.getInstance("TLS");
+        tls.init(kmf.getKeyManagers(), null, null);
+
+        List<Integer> remotePorts = new CopyOnWriteArrayList<>();
+        HttpsServer server = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setHttpsConfigurator(new HttpsConfigurator(tls));
+        server.createContext("/tls-idle", exchange -> {
+            remotePorts.add(exchange.getRemoteAddress().getPort());
+            byte[] body = "tls-ok".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        server.start();
+        try {
+            newVirtualUser();
+            HTTPSamplerProxy sampler = http11Sampler(server.getAddress().getPort(), "/tls-idle");
+            sampler.setProtocol(HTTPConstants.PROTOCOL_HTTPS);
+            HTTPHC5Impl hc5 = new HTTPHC5Impl(sampler);
+            var url = URI.create("https://127.0.0.1:" + server.getAddress().getPort() + "/tls-idle").toURL();
+
+            // First request opens a TLS connection and returns it to the pool.
+            HTTPSampleResult first = DirectHttp11Client.sample(
+                    hc5, sampler, url, HTTPConstants.GET, false, 0, false, 0, 20, -1, 0, false);
+            assertTrue(first.isSuccessful(), first::getResponseMessage);
+            assertEquals("tls-ok", first.getResponseDataAsString());
+
+            // Sleep past validateAfterInactivityMs=20 so borrow() runs the 1ms SocketTimeoutException probe.
+            Thread.sleep(50);
+
+            // Second request must reuse the exact same TLS socket cleanly (netIn must stay in read mode).
+            HTTPSampleResult second = DirectHttp11Client.sample(
+                    hc5, sampler, url, HTTPConstants.GET, false, 0, false, 0, 20, -1, 0, false);
+            assertTrue(second.isSuccessful(), second::getResponseMessage);
+            assertEquals("tls-ok", second.getResponseDataAsString());
+            assertEquals(remotePorts.get(0), remotePorts.get(1),
+                    "Idle HTTPS keep-alive connection must remain reusable after liveness validation");
+        } finally {
+            server.stop(0);
         }
     }
 
