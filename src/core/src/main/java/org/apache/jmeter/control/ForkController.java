@@ -129,6 +129,11 @@ public class ForkController extends GenericController implements Serializable {
     }
 
     @Override
+    public boolean runsChildrenConcurrently() {
+        return true;
+    }
+
+    @Override
     public Sampler next() {
         if (samplerReturned) {
             samplerReturned = false;

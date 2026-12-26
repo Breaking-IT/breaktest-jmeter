@@ -25,6 +25,7 @@ import java.util.regex.Matcher;
 import java.util.regex.PatternSyntaxException;
 
 import org.apache.jmeter.processor.PostProcessor;
+import org.apache.jmeter.readiness.evidence.ReadinessRecorder;
 import org.apache.jmeter.samplers.SampleResult;
 import org.apache.jmeter.testelement.AbstractScopedTestElement;
 import org.apache.jmeter.testelement.schema.PropertiesAccessor;
@@ -75,7 +76,14 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
     private static final boolean USE_JAVA_REGEX = !JMeterUtils.getPropDefault(
             "jmeter.regex.engine", "oro").equalsIgnoreCase("oro");
 
+    private record CachedRegexPattern(
+            String source,
+            java.util.regex.Pattern javaPattern,
+            Pattern oroPattern) {
+    }
+
     private transient List<Object> template;
+    private transient volatile CachedRegexPattern cachedPattern;
 
     /**
      * One match as shown by the regular expression tester.
@@ -125,25 +133,48 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
             vars.put(refName, defaultValue);
         }
 
+        String regex = getRegex();
         boolean foundMatch;
         if (USE_JAVA_REGEX) {
-            foundMatch = extractWithJavaRegex(previousResult, vars, refName, matchNumber);
+            foundMatch = extractWithJavaRegex(previousResult, vars, refName, matchNumber, regex);
         } else {
-            foundMatch = extractWithOroRegex(previousResult, vars, refName, matchNumber);
+            foundMatch = extractWithOroRegex(previousResult, vars, refName, matchNumber, regex);
         }
-        ExtractorEvidence.outcome(this, foundMatch, getRegex(), ExtractorEvidence.literalPrefix(getRegex()));
+        if (ReadinessRecorder.isActive()) {
+            ExtractorEvidence.outcome(this, foundMatch, regex, ExtractorEvidence.literalPrefix(regex));
+        }
         if (!foundMatch && isFailOnNoMatch()) {
             ExtractorFailure.failOnNoMatch(previousResult, getName(), refName);
         }
     }
 
-    private boolean extractWithOroRegex(SampleResult previousResult, JMeterVariables vars, String refName, int matchNumber) {
+    private Pattern getCachedOroPattern(String regex) {
+        CachedRegexPattern cached = cachedPattern;
+        if (cached != null && regex.equals(cached.source()) && cached.oroPattern() != null) {
+            return cached.oroPattern();
+        }
+        Pattern compiled = JMeterUtils.getPatternCache().getPattern(regex, Perl5Compiler.READ_ONLY_MASK);
+        cachedPattern = new CachedRegexPattern(regex, null, compiled);
+        return compiled;
+    }
+
+    private java.util.regex.Pattern getCachedJavaPattern(String regex) {
+        CachedRegexPattern cached = cachedPattern;
+        if (cached != null && regex.equals(cached.source()) && cached.javaPattern() != null) {
+            return cached.javaPattern();
+        }
+        java.util.regex.Pattern compiled = JMeterUtils.compilePattern(regex);
+        cachedPattern = new CachedRegexPattern(regex, compiled, null);
+        return compiled;
+    }
+
+    private boolean extractWithOroRegex(SampleResult previousResult, JMeterVariables vars,
+            String refName, int matchNumber, String regex) {
         Perl5Matcher matcher = JMeterUtils.getMatcher();
-        String regex = getRegex();
         Pattern pattern = null;
         boolean foundMatch = false;
         try {
-            pattern = JMeterUtils.getPatternCache().getPattern(regex, Perl5Compiler.READ_ONLY_MASK);
+            pattern = getCachedOroPattern(regex);
             List<MatchResult> matches = processMatches(pattern, regex, previousResult, matchNumber, vars);
             int prevCount = 0;
             String prevString = vars.get(refName + REF_MATCH_NR);
@@ -206,12 +237,12 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
         return foundMatch;
     }
 
-    private boolean extractWithJavaRegex(SampleResult previousResult, JMeterVariables vars, String refName, int matchNumber) {
-        String regex = getRegex();
+    private boolean extractWithJavaRegex(SampleResult previousResult, JMeterVariables vars,
+            String refName, int matchNumber, String regex) {
         java.util.regex.Pattern pattern = null;
         boolean foundMatch = false;
         try {
-            pattern = JMeterUtils.compilePattern(regex);
+            pattern = getCachedJavaPattern(regex);
             List<java.util.regex.MatchResult> matches = processMatches(pattern, previousResult, matchNumber, vars);
             int prevCount = 0;
             String prevString = vars.get(refName + REF_MATCH_NR);
@@ -475,6 +506,10 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
     }
 
     private String generateResult(MatchResult match) {
+        if (template.size() == 1 && template.get(0) instanceof Integer i) {
+            String value = match.group(i);
+            return value == null ? "null" : value;
+        }
         StringBuilder result = new StringBuilder();
         for (Object obj : template) {
             if(log.isDebugEnabled()) {
@@ -491,6 +526,10 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
     }
 
     private String generateResult(java.util.regex.MatchResult match) {
+        if (template.size() == 1 && template.get(0) instanceof Integer i) {
+            String value = match.group(i);
+            return value == null ? "null" : value;
+        }
         StringBuilder result = new StringBuilder();
         for (Object obj : template) {
             if(log.isDebugEnabled()) {

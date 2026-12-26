@@ -112,28 +112,38 @@ public class StandardCookieHandler implements CookieHandler {
     @Override
     public String getCookieHeaderForURL(CollectionProperty cookiesCP, URL url,
             boolean allowVariableCookie) {
-        if (ignoreCookies) {
+        if (ignoreCookies || cookiesCP.isEmpty()) {
             return null;
         }
-        List<HttpCookie> c =
-                getCookiesForUrl(cookiesCP, url, allowVariableCookie);
-
         boolean debugEnabled = log.isDebugEnabled();
-        if (debugEnabled){
-            log.debug("Found {} cookies for {}", c.size(), url);
-        }
-        if (c.isEmpty()) {
-            return null;
-        }
-        StringBuilder sbHdr = new StringBuilder();
-        for (HttpCookie cookie : c) {
-            if (!sbHdr.isEmpty()) {
-                sbHdr.append("; ");
+        StringBuilder sbHdr = null;
+        int matched = 0;
+        for (JMeterProperty jMeterProperty : cookiesCP) {
+            Cookie jmcookie = (Cookie) jMeterProperty.getObjectValue();
+            // Set to running version, to allow function evaluation for the cookie values (bug 28715)
+            if (allowVariableCookie) {
+                jmcookie.setRunningVersion(true);
             }
-            sbHdr.append(cookie.getName()).append('=').append(cookie.getValue());
+            try {
+                if (matches(jmcookie, url)) {
+                    if (sbHdr == null) {
+                        sbHdr = new StringBuilder(64);
+                    } else {
+                        sbHdr.append("; ");
+                    }
+                    sbHdr.append(jmcookie.getName()).append('=').append(jmcookie.getValue());
+                    matched++;
+                }
+            } finally {
+                if (allowVariableCookie) {
+                    jmcookie.setRunningVersion(false);
+                }
+            }
         }
-
-        return sbHdr.toString();
+        if (debugEnabled) {
+            log.debug("Found {} cookies for {}", matched, url);
+        }
+        return sbHdr == null ? null : sbHdr.toString();
     }
 
     /**

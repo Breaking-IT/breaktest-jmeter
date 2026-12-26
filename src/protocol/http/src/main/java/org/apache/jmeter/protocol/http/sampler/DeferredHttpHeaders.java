@@ -17,6 +17,7 @@
 
 package org.apache.jmeter.protocol.http.sampler;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
@@ -30,10 +31,23 @@ final class DeferredHttpHeaders {
     static final boolean ENABLED = JMeterUtils.getPropDefault("httpclient5.defer_diagnostic_headers", true);
 
     private String[] fields;
+    private byte[] rawLines;
     private final String prefix;
     private final int count;
     private final int length;
     private volatile String text;
+
+    /**
+     * Captures raw HTTP/1.1 wire header bytes (CRLF-delimited lines, without the trailing blank line)
+     * without allocating per-header Strings unless {@link #text()} is requested.
+     */
+    DeferredHttpHeaders(byte[] rawLines, int count, int normalizedCharLength) {
+        this.prefix = "";
+        this.fields = null;
+        this.rawLines = rawLines;
+        this.count = count;
+        this.length = normalizedCharLength;
+    }
 
     DeferredHttpHeaders(String prefix, Header[] headers, Predicate<String> include) {
         this.prefix = prefix;
@@ -100,6 +114,10 @@ final class DeferredHttpHeaders {
      * False is certain; true needs a look at {@link #text()}.
      */
     boolean mayContain(String name) {
+        byte[] raw = rawLines;
+        if (raw != null) {
+            return rawMayContainHeader(raw, name);
+        }
         String[] snapshot = fields;
         if (snapshot == null) {
             return true;
@@ -115,6 +133,42 @@ final class DeferredHttpHeaders {
         return false;
     }
 
+    private static boolean rawMayContainHeader(byte[] raw, String name) {
+        int nameLen = name.length();
+        int len = raw.length;
+        int lineStart = 0;
+        while (lineStart < len) {
+            if (lineStart + nameLen < len && raw[lineStart + nameLen] == ':'
+                    && asciiEqualsIgnoreCase(raw, lineStart, name, nameLen)) {
+                return true;
+            }
+            while (lineStart < len && raw[lineStart] != '\n') {
+                lineStart++;
+            }
+            lineStart++;
+        }
+        return false;
+    }
+
+    private static boolean asciiEqualsIgnoreCase(byte[] raw, int offset, String name, int len) {
+        for (int i = 0; i < len; i++) {
+            int b = raw[offset + i] & 0xFF;
+            char c = name.charAt(i);
+            if (b != c) {
+                if (b >= 'A' && b <= 'Z') {
+                    b += 32;
+                }
+                if (c >= 'A' && c <= 'Z') {
+                    c = (char) (c + 32);
+                }
+                if (b != c) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     boolean isMaterialized() {
         return text != null;
     }
@@ -125,21 +179,41 @@ final class DeferredHttpHeaders {
             synchronized (this) {
                 value = text;
                 if (value == null) {
-                    StringBuilder builder = new StringBuilder(length);
-                    builder.append(prefix);
-                    for (int i = 0; i < count * 2; i += 2) {
-                        builder.append(fields[i]);
-                        if (fields[i + 1] != null) {
-                            builder.append(": ").append(fields[i + 1]);
+                    byte[] raw = rawLines;
+                    if (raw != null) {
+                        value = normalizeRawLines(raw);
+                        rawLines = null;
+                        text = value;
+                    } else {
+                        StringBuilder builder = new StringBuilder(length);
+                        builder.append(prefix);
+                        for (int i = 0; i < count * 2; i += 2) {
+                            builder.append(fields[i]);
+                            if (fields[i + 1] != null) {
+                                builder.append(": ").append(fields[i + 1]);
+                            }
+                            builder.append('\n');
                         }
-                        builder.append('\n');
+                        value = builder.toString();
+                        fields = null; // Release the component strings after materialization.
+                        text = value;
                     }
-                    value = builder.toString();
-                    fields = null; // Release the component strings after materialization.
-                    text = value;
                 }
             }
         }
         return value;
+    }
+
+    private static String normalizeRawLines(byte[] raw) {
+        byte[] out = new byte[raw.length];
+        int j = 0;
+        for (int i = 0; i < raw.length; i++) {
+            byte b = raw[i];
+            if (b == '\r' && i + 1 < raw.length && raw[i + 1] == '\n') {
+                continue;
+            }
+            out[j++] = b;
+        }
+        return new String(out, 0, j, StandardCharsets.ISO_8859_1);
     }
 }

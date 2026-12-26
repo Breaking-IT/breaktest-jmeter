@@ -102,8 +102,23 @@ public class GenericController extends AbstractTestElement implements Controller
         return new PropertiesAccessor<>(this, getSchema());
     }
 
+    private static final int MAX_INDEX_VAR_CACHE = 512;
+    private static final java.util.concurrent.ConcurrentHashMap<String, String> INDEX_VAR_NAME_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>(32);
+
     public static String getIndexVariableName(String elementName) {
-        return JMeterUtils.formatJMeterExportedVariableName(elementName + INDEX_VAR_NAME_SUFFIX);
+        if (elementName == null) {
+            return JMeterUtils.formatJMeterExportedVariableName("null" + INDEX_VAR_NAME_SUFFIX);
+        }
+        String cached = INDEX_VAR_NAME_CACHE.get(elementName);
+        if (cached != null) {
+            return cached;
+        }
+        String formatted = JMeterUtils.formatJMeterExportedVariableName(elementName + INDEX_VAR_NAME_SUFFIX);
+        if (INDEX_VAR_NAME_CACHE.size() < MAX_INDEX_VAR_CACHE) {
+            INDEX_VAR_NAME_CACHE.putIfAbsent(elementName, formatted);
+        }
+        return formatted;
     }
 
     protected int getIterationIndexValue(int zeroBasedIndex) {
@@ -414,6 +429,9 @@ public class GenericController extends AbstractTestElement implements Controller
     }
 
     protected void fireIterationStart() {
+        if (iterationListeners.isEmpty()) {
+            return;
+        }
         LoopIterationEvent event = new LoopIterationEvent(this, getIterCount());
         for (LoopIterationListener item : iterationListeners) {
             item.iterationStart(event);

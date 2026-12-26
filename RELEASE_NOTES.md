@@ -13,6 +13,14 @@ CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 -->
 
+# BreakTest 2026.12.26 — HTTP sampling and TLS performance
+
+- Reduce CPU use for new HTTPS connections, HTTP/2 sampling and compressed response processing. Eligible HTTPS requests use Conscrypt when available. Set https.tls_provider=jdk to select JDK TLS.
+- The direct HTTP/1.1 client reuses connections per virtual user and sends large uploads without retaining a body-sized buffer. Parallel workers use the HttpClient 5 connection pool.
+- Regex extraction follows the configured engine for Unicode input. Cloned samples keep independent decoded response caches. ([#309](https://github.com/Breaking-IT/breaktest-jmeter/pull/309))
+
+[Full changelog since 2026.12.18](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.12.18...2026.12.26)
+
 # BreakTest 2026.12.18 — HTTP protocol selection and security updates
 
 - Choose HTTP/2 preferred to allow HTTP/1.1 fallback without upgrading to HTTP/3, or HTTP/2 strict to require HTTP/2. Existing plans keep their saved protocol settings. This release also improves JMeter 6 compatibility, cURL imports and QUERY request bodies. ([#303](https://github.com/Breaking-IT/breaktest-jmeter/pull/303))

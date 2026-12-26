@@ -82,7 +82,11 @@ public final class LazyLayeredConnectionSocketFactoryHC5 implements LayeredConne
 
     private static volatile CipherPolicy lastPolicy;
 
-    private static String[] filteredCiphers(String[] defaults) {
+    public static boolean hasCustomSocketSettings() {
+        return SOCKET_PROTOCOL_ARRAY != null || CIPHER_SUITE_ARRAY != null;
+    }
+
+    public static String[] filteredCiphers(String[] defaults) {
         CipherPolicy policy = lastPolicy;
         if (policy == null || !Arrays.equals(policy.defaults, defaults)) {
             policy = new CipherPolicy(defaults);
@@ -129,7 +133,8 @@ public final class LazyLayeredConnectionSocketFactoryHC5 implements LayeredConne
         }
         // SunJSSE initializes new client sockets with the factory's default suites.
         // Other providers may choose a different list for each socket.
-        if (!"SunJSSE".equals(sslContext.getProvider().getName())) {
+        String providerName = sslContext.getProvider().getName();
+        if (!"SunJSSE".equals(providerName) && !"Conscrypt".equals(providerName)) {
             return factory().createLayeredSocket(socket, target, port, context);
         }
         SSLSocketFactory sockets = sslContext.getSocketFactory();

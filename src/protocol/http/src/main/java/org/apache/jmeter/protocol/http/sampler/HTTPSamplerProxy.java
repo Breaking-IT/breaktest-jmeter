@@ -54,7 +54,10 @@ public class HTTPSamplerProxy extends HTTPSamplerBase implements Interruptible, 
         sseMatches = new java.util.ArrayList<>();
     }
 
-    public boolean isSseEnabled() { return getPropertyAsBoolean(SSE_ENABLED, false); }
+    public boolean isSseEnabled() {
+        org.apache.jmeter.testelement.property.JMeterProperty prop = getPropertyOrNull(SSE_ENABLED);
+        return prop != null && prop.getBooleanValue();
+    }
     public void setSseEnabled(boolean value) { setProperty(SSE_ENABLED, value, false); }
     public String getSseSessionName() { return getPropertyAsString(SSE_SESSION, "sse"); }
     public void setSseSessionName(String value) { setProperty(SSE_SESSION, value, "sse"); }
@@ -210,7 +213,7 @@ public class HTTPSamplerProxy extends HTTPSamplerBase implements Interruptible, 
         // so SSL context is to be reused
         String httpProtocol = getHttpProtocol();
         String implementation = getImplementation();
-        if (HTTPSamplerFactory.usesHttp11ForCleartext(implementation, this, u)) {
+        if (HTTPSamplerFactory.usesHttp11Impl(implementation, this, u, areFollowingRedirect, depth)) {
             if (http11Impl == null) {
                 http11Impl = new HTTPHC5Impl(this);
             }
@@ -232,7 +235,14 @@ public class HTTPSamplerProxy extends HTTPSamplerBase implements Interruptible, 
                 return errorResult(ex, new HTTPSampleResult());
             }
         }
-        return sampleWith(impl, u, method, areFollowingRedirect, depth);
+        var probe = HTTPSamplerFactory.beginNegotiationProbe(implementation, this, u);
+        HTTPSampleResult result = null;
+        try {
+            result = sampleWith(impl, u, method, areFollowingRedirect, depth);
+            return result;
+        } finally {
+            HTTPSamplerFactory.finishNegotiationProbe(u, probe, implementation, this, result);
+        }
     }
 
     private HTTPSampleResult sampleWith(HTTPAbstractImpl transport, URL u, String method,

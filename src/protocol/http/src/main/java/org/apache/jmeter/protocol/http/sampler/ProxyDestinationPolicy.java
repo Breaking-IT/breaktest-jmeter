@@ -26,6 +26,7 @@ import java.util.Set;
 
 import org.apache.hc.core5.net.InetAddressUtils;
 import org.apache.jmeter.testelement.TestElement;
+import org.apache.jmeter.testelement.property.JMeterProperty;
 import org.apache.jorphan.locale.ResourceKeyed;
 
 /** Immutable, DNS-free hostname rules. No regex or per-destination cache is used. */
@@ -67,11 +68,16 @@ public final class ProxyDestinationPolicy {
     /** A nonempty setting makes this scope's routing policy authoritative. */
     public static boolean hasSettings(TestElement element) {
         for (String name : SETTING_PROPERTIES) {
-            if (!element.getPropertyAsString(name).isBlank()) {
+            JMeterProperty prop = element.getPropertyOrNull(name);
+            if (prop != null && !prop.getStringValue().isBlank()) {
                 return true;
             }
         }
-        String port = element.getPropertyAsString("HTTPSampler.proxyPort");
+        JMeterProperty portProp = element.getPropertyOrNull("HTTPSampler.proxyPort");
+        if (portProp == null) {
+            return false;
+        }
+        String port = portProp.getStringValue();
         return !port.isBlank() && !"0".equals(port);
     }
 

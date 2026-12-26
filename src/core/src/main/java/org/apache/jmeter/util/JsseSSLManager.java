@@ -25,6 +25,7 @@ import java.net.HttpURLConnection;
 import java.net.Socket;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.NoSuchAlgorithmException;
 import java.security.Principal;
 import java.security.PrivateKey;
 import java.security.Provider;
@@ -32,6 +33,8 @@ import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManager;
@@ -74,6 +77,33 @@ public class JsseSSLManager extends SSLManager {
     private static final boolean SHARED_SESSION_CONTEXT =
         JMeterUtils.getPropDefault("https.sessioncontext.shared",false); // $NON-NLS-1$
 
+    // Use native BoringSSL TLS via Conscrypt when available for lower HTTPS/TLS CPU usage
+    private static final boolean NATIVE_TLS_ENABLED =
+        JMeterUtils.getPropDefault("https.native_tls", true) // $NON-NLS-1$
+            && !"jdk".equalsIgnoreCase(JMeterUtils.getPropDefault("https.tls_provider", "")); // $NON-NLS-1$
+
+    private static final Provider NATIVE_TLS_PROVIDER = initNativeTlsProvider();
+
+    // On JDK 21-23 Conscrypt's blocking SSLSocket reads pin virtual-thread carriers.
+    // SSLEngine transports perform their own socket I/O outside Conscrypt's monitors.
+    private static final boolean NATIVE_SOCKET_SUPPORTED = Runtime.version().feature() >= 24;
+
+    private static Provider initNativeTlsProvider() {
+        if (!NATIVE_TLS_ENABLED) {
+            return null;
+        }
+        try {
+            if (org.conscrypt.Conscrypt.isAvailable()) {
+                Provider provider = org.conscrypt.Conscrypt.newProviderBuilder().build();
+                log.info("Using native TLS provider: {}", provider.getName());
+                return provider;
+            }
+        } catch (Throwable t) {
+            log.debug("Native TLS provider (Conscrypt) unavailable, falling back to JDK SunJSSE", t);
+        }
+        return null;
+    }
+
     /**
      * Characters per second, used to slow down sockets
      */
@@ -91,10 +121,45 @@ public class JsseSSLManager extends SSLManager {
         }
     }
 
+    private static final int RANDOM_POOL_SIZE = Integer.highestOneBit(
+            Math.max(16, Runtime.getRuntime().availableProcessors() * 4) - 1) << 1;
+
+    private static final AtomicReferenceArray<SecureRandom> RANDOM_POOL =
+            new AtomicReferenceArray<>(RANDOM_POOL_SIZE);
+
+    private static final AtomicInteger NEXT_RANDOM_INDEX = new AtomicInteger();
+
     /**
      * Cache the SecureRandom instance because it takes a long time to create
      */
     private SecureRandom rand;
+
+    private static final class CachedTrust {
+        final KeyStore store;
+        final TrustManager[] managers;
+
+        CachedTrust(KeyStore store, TrustManager[] managers) {
+            this.store = store;
+            this.managers = managers;
+        }
+    }
+
+    private static final class CachedEmptyKeyManagers {
+        final JmeterKeyStore keys;
+        final KeyManager[] managers;
+
+        CachedEmptyKeyManagers(JmeterKeyStore keys, KeyManager[] managers) {
+            this.keys = keys;
+            this.managers = managers;
+        }
+    }
+
+    private volatile KeyManager[] defaultKeyManagers;
+    private volatile CachedEmptyKeyManagers cachedBoundNoAliasKeyManagers;
+    private volatile CachedTrust cachedLenientTrust;
+    private volatile CachedTrust cachedLenientAsyncTrust;
+    private volatile CachedTrust cachedStrictTrust;
+    private volatile CachedTrust cachedStrictAsyncTrust;
 
     private Provider pro = null; // TODO why not use the super class value?
 
@@ -105,6 +170,7 @@ public class JsseSSLManager extends SSLManager {
 
     private static final class UserContext {
         private SSLContext context;
+        private SSLContext engineContext;
     }
 
     /**
@@ -179,6 +245,15 @@ public class JsseSSLManager extends SSLManager {
      *             when constructing the context fails
      */
     public SSLContext getContext() throws GeneralSecurityException {
+        return getContext(false);
+    }
+
+    /** Returns the current user's context for transports that drive an SSLEngine directly. */
+    public SSLContext getEngineContext() throws GeneralSecurityException {
+        return getContext(true);
+    }
+
+    private SSLContext getContext(boolean engine) throws GeneralSecurityException {
         JMeterThread owner = JMeterContextService.getContext().getThread();
         if (owner != null) {
             UserContext state = userContexts.computeIfAbsent(owner, ignored -> {
@@ -189,6 +264,12 @@ public class JsseSSLManager extends SSLManager {
                 return new UserContext();
             });
             synchronized (state) {
+                if (engine && !NATIVE_SOCKET_SUPPORTED && NATIVE_TLS_PROVIDER != null && pro == null) {
+                    if (state.engineContext == null) {
+                        state.engineContext = createContext(getTrustStore(), true, false, getKeyStore(), null, true);
+                    }
+                    return state.engineContext;
+                }
                 if (state.context == null) {
                     state.context = createContext();
                 }
@@ -370,7 +451,11 @@ public class JsseSSLManager extends SSLManager {
     /** Store instances and manager identity isolate configuration generations. */
     public record AsyncClientIdentity(JsseSSLManager manager, JmeterKeyStore keys, KeyStore trustStore, String alias) {
         public SSLContext createContext() throws GeneralSecurityException {
-            return manager.createContext(trustStore, true, true, keys, alias);
+            return manager.createContext(trustStore, true, true, keys, alias, true);
+        }
+
+        public SSLContext createSocketContext() throws GeneralSecurityException {
+            return manager.createContext(trustStore, true, true, keys, alias, NATIVE_SOCKET_SUPPORTED);
         }
 
         public SSLContext createQuicContext() throws GeneralSecurityException {
@@ -378,65 +463,58 @@ public class JsseSSLManager extends SSLManager {
         }
 
         public SSLContext createContextWithTrustStore(KeyStore trusted) throws GeneralSecurityException {
-            return manager.createContext(trusted, false, true, keys, alias);
+            return manager.createContext(trusted, false, true, keys, alias, false);
         }
     }
 
     private SSLContext createContext(KeyStore trustStore, boolean lenientTrust) throws GeneralSecurityException {
-        return createContext(trustStore, lenientTrust, false, getKeyStore(), null);
+        return createContext(trustStore, lenientTrust, false, getKeyStore(), null, NATIVE_SOCKET_SUPPORTED);
     }
 
-    private SSLContext createContext(KeyStore trustStore, boolean lenientTrust, boolean bindClientIdentity,
-            JmeterKeyStore keys, String clientAlias) throws GeneralSecurityException {
-        SSLContext context;
-        if (pro != null) {
-            context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL, pro); // $NON-NLS-1$
-        } else {
-            context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL); // $NON-NLS-1$
-        }
-        KeyManagerFactory managerFactory =
-            KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        if (clientAlias != null) {
-            // Fail on the owner thread for an invalid configured alias.
-            keys.getPrivateKey(clientAlias);
-            keys.getCertificateChain(clientAlias);
-        }
-        managerFactory.init(null, defaultpw == null ? new char[]{} : defaultpw.toCharArray());
-        KeyManager[] managers = managerFactory.getKeyManagers();
-        KeyManager[] newManagers = new KeyManager[managers.length];
-
-        if (log.isDebugEnabled()) {
-            log.debug("JmeterKeyStore type: {}", keys.getClass());
-        }
-
-        // Now wrap the default managers with our key manager
-        for (int i = 0; i < managers.length; i++) {
-            if (managers[i] instanceof X509KeyManager manager) {
-                if (bindClientIdentity) {
-                    newManagers[i] = new WrappedX509KeyManager(manager, keys) {
-                        @Override
-                        public String chooseClientAlias(String[] keyTypes, Principal[] issuers, Socket socket) {
-                            return clientAlias;
-                        }
-
-                        @Override
-                        public String chooseEngineClientAlias(String[] keyTypes, Principal[] issuers, SSLEngine engine) {
-                            return clientAlias;
-                        }
-                    };
-                } else {
-                    newManagers[i] = new WrappedX509KeyManager(manager, keys);
-                }
-            } else {
-                newManagers[i] = managers[i];
+    private static SecureRandom nextSecureRandom() {
+        int slot = NEXT_RANDOM_INDEX.getAndIncrement() & (RANDOM_POOL_SIZE - 1);
+        SecureRandom sr = RANDOM_POOL.get(slot);
+        if (sr == null) {
+            sr = createFastSecureRandom();
+            if (!RANDOM_POOL.compareAndSet(slot, null, sr)) {
+                sr = RANDOM_POOL.get(slot);
             }
         }
+        return sr;
+    }
 
-        // Get the default trust managers
+    private static SecureRandom createFastSecureRandom() {
+        try {
+            return SecureRandom.getInstance("DRBG");
+        } catch (NoSuchAlgorithmException e) {
+            return new SecureRandom();
+        }
+    }
+
+    private KeyManager[] defaultKeyManagers() throws GeneralSecurityException {
+        KeyManager[] cached = defaultKeyManagers;
+        if (cached != null) {
+            return cached;
+        }
+        KeyManagerFactory managerFactory =
+                KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        managerFactory.init(null, defaultpw == null ? new char[]{} : defaultpw.toCharArray());
+        cached = managerFactory.getKeyManagers();
+        defaultKeyManagers = cached;
+        return cached;
+    }
+
+    private TrustManager[] trustManagersFor(KeyStore trustStore, boolean lenientTrust, boolean bindClientIdentity)
+            throws GeneralSecurityException {
+        CachedTrust cached = lenientTrust
+                ? (bindClientIdentity ? cachedLenientAsyncTrust : cachedLenientTrust)
+                : (bindClientIdentity ? cachedStrictAsyncTrust : cachedStrictTrust);
+        if (cached != null && cached.store == trustStore) {
+            return cached.managers;
+        }
         TrustManagerFactory tmfactory = TrustManagerFactory.getInstance(
                 TrustManagerFactory.getDefaultAlgorithm());
         tmfactory.init(trustStore);
-
         // Wrap the defaults in our custom trust manager for normal JMeter TLS.
         // QUIC contexts must keep the built-in SunJSSE trust manager unchanged.
         TrustManager[] trustmanagers = tmfactory.getTrustManagers();
@@ -448,7 +526,84 @@ public class JsseSSLManager extends SSLManager {
                 }
             }
         }
-        context.init(newManagers, trustmanagers, this.rand);
+        CachedTrust updated = new CachedTrust(trustStore, trustmanagers);
+        if (lenientTrust) {
+            if (bindClientIdentity) {
+                cachedLenientAsyncTrust = updated;
+            } else {
+                cachedLenientTrust = updated;
+            }
+        } else if (bindClientIdentity) {
+            cachedStrictAsyncTrust = updated;
+        } else {
+            cachedStrictTrust = updated;
+        }
+        return trustmanagers;
+    }
+
+    private SSLContext createContext(KeyStore trustStore, boolean lenientTrust, boolean bindClientIdentity,
+            JmeterKeyStore keys, String clientAlias, boolean allowNative) throws GeneralSecurityException {
+        SSLContext context;
+        boolean useNativeTls = allowNative && pro == null && lenientTrust && NATIVE_TLS_PROVIDER != null;
+        if (pro != null) {
+            context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL, pro); // $NON-NLS-1$
+        } else if (useNativeTls) {
+            try {
+                context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL, NATIVE_TLS_PROVIDER); // $NON-NLS-1$
+            } catch (NoSuchAlgorithmException e) {
+                log.debug("Native TLS provider does not support protocol {}; falling back to JDK provider",
+                        DEFAULT_SSL_PROTOCOL, e);
+                useNativeTls = false;
+                context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL); // $NON-NLS-1$
+            }
+        } else {
+            context = SSLContext.getInstance(DEFAULT_SSL_PROTOCOL); // $NON-NLS-1$
+        }
+        if (clientAlias != null) {
+            // Fail on the owner thread for an invalid configured alias.
+            keys.getPrivateKey(clientAlias);
+            keys.getCertificateChain(clientAlias);
+        }
+        KeyManager[] newManagers;
+        CachedEmptyKeyManagers cachedKm = cachedBoundNoAliasKeyManagers;
+        if (bindClientIdentity && clientAlias == null && cachedKm != null && cachedKm.keys == keys) {
+            newManagers = cachedKm.managers;
+        } else {
+            KeyManager[] managers = defaultKeyManagers();
+            newManagers = new KeyManager[managers.length];
+            if (log.isDebugEnabled()) {
+                log.debug("JmeterKeyStore type: {}", keys.getClass());
+            }
+            // Now wrap the default managers with our key manager
+            for (int i = 0; i < managers.length; i++) {
+                if (managers[i] instanceof X509KeyManager manager) {
+                    if (bindClientIdentity) {
+                        newManagers[i] = new WrappedX509KeyManager(manager, keys) {
+                            @Override
+                            public String chooseClientAlias(String[] keyTypes, Principal[] issuers, Socket socket) {
+                                return clientAlias;
+                            }
+
+                            @Override
+                            public String chooseEngineClientAlias(String[] keyTypes, Principal[] issuers, SSLEngine engine) {
+                                return clientAlias;
+                            }
+                        };
+                    } else {
+                        newManagers[i] = new WrappedX509KeyManager(manager, keys);
+                    }
+                } else {
+                    newManagers[i] = managers[i];
+                }
+            }
+            if (bindClientIdentity && clientAlias == null) {
+                cachedBoundNoAliasKeyManagers = new CachedEmptyKeyManagers(keys, newManagers);
+            }
+        }
+
+        TrustManager[] trustmanagers = trustManagersFor(trustStore, lenientTrust, bindClientIdentity);
+        // BoringSSL uses lock-free native RAND_bytes when SecureRandom is null; SunJSSE uses our striped pool.
+        context.init(newManagers, trustmanagers, useNativeTls ? null : nextSecureRandom());
         if (log.isDebugEnabled()){
             String[] dCiphers = context.getSocketFactory().getDefaultCipherSuites();
             String[] sCiphers = context.getSocketFactory().getSupportedCipherSuites();
@@ -581,14 +736,19 @@ public class JsseSSLManager extends SSLManager {
          */
         @Override
         public String chooseClientAlias(String[] keyType, Principal[] issuers, Socket socket) {
-            if(log.isDebugEnabled()) {
+            if (log.isDebugEnabled() && keyType != null && keyType.length > 0) {
                 log.debug("keyType: {}", keyType[0]);
             }
             String alias = this.store.getAlias();
-            if(log.isDebugEnabled()) {
+            if (log.isDebugEnabled()) {
                 log.debug("Client alias: '{}'", alias);
             }
             return alias;
+        }
+
+        @Override
+        public String chooseEngineClientAlias(String[] keyType, Principal[] issuers, SSLEngine engine) {
+            return chooseClientAlias(keyType, issuers, null);
         }
 
         /**
@@ -600,6 +760,14 @@ public class JsseSSLManager extends SSLManager {
         @Override
         public String chooseServerAlias(String keyType, Principal[] issuers, Socket socket) {
             return this.manager.chooseServerAlias(keyType, issuers, socket);
+        }
+
+        @Override
+        public String chooseEngineServerAlias(String keyType, Principal[] issuers, SSLEngine engine) {
+            if (this.manager instanceof X509ExtendedKeyManager extended) {
+                return extended.chooseEngineServerAlias(keyType, issuers, engine);
+            }
+            return this.manager.chooseServerAlias(keyType, issuers, null);
         }
     }
 }

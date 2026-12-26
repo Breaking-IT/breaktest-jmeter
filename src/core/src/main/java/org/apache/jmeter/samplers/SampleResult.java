@@ -267,7 +267,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
      * In Non GUI mode and when best config is used, size never exceeds 1,
      * but as a compromise set it to 2
      */
-    private final Set<String> files = ConcurrentHashMap.newKeySet(2);
+    private volatile Set<String> files;
 
     // TODO do contentType and/or dataEncoding belong in HTTPSampleResult instead?
     private String dataEncoding;// (is this really the character set?) e.g.
@@ -344,13 +344,14 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
         private transient Map<String, String> jMeterVariables = Collections.emptyMap();
         private transient boolean jMeterVariablesSet;
         private transient List<TestElementPathEntry> sourceTestElementPath = Collections.emptyList();
-        private transient long decompressedResponseDataSize = -1;
     }
 
     /**
      * Cache for responseData as string to avoid multiple computations
      */
     private transient volatile String responseDataAsString;
+    // Keep the decoded body with its source. Clones may share metadata but replace their response independently.
+    private transient volatile byte[] decodedResponseData;
 
     public SampleResult() {
         this(USE_NANO_TIME, NANOTHREAD_SLEEP);
@@ -361,20 +362,6 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
             metadata = new SampleResultMetadata();
         }
         return metadata;
-    }
-
-    private long decompressedResponseDataSize() {
-        return metadata == null ? -1 : metadata.decompressedResponseDataSize;
-    }
-
-    private void setDecompressedResponseDataSize(long decompressedResponseDataSize) {
-        metadata().decompressedResponseDataSize = decompressedResponseDataSize;
-    }
-
-    private void resetDecompressedResponseDataSize() {
-        if (metadata != null) {
-            metadata.decompressedResponseDataSize = -1;
-        }
     }
 
     // Allow test code to change the default useNanoTime setting
@@ -605,7 +592,17 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
      * @return <code>true</code> if the result was previously marked
      */
     public boolean markFile(String filename) {
-        return !files.add(filename != null ? filename : NULL_FILENAME);
+        Set<String> set = files;
+        if (set == null) {
+            synchronized (this) {
+                set = files;
+                if (set == null) {
+                    set = ConcurrentHashMap.newKeySet(2);
+                    files = set;
+                }
+            }
+        }
+        return !set.add(filename != null ? filename : NULL_FILENAME);
     }
 
     public String getResponseCode() {
@@ -843,7 +840,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
      */
     public void setResponseData(byte[] response) {
         responseDataAsString = null;
-        resetDecompressedResponseDataSize();
+        decodedResponseData = null;
         responseData = response == null ? EMPTY_BA : response;
     }
 
@@ -859,7 +856,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
     @Deprecated
     public void setResponseData(String response) {
         responseDataAsString = null;
-        resetDecompressedResponseDataSize();
+        decodedResponseData = null;
         try {
             responseData = response.getBytes(getDataEncodingWithDefault());
         } catch (UnsupportedEncodingException e) {
@@ -877,7 +874,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
      */
     public void setResponseData(final String response, final String encoding) {
         responseDataAsString = null;
-        resetDecompressedResponseDataSize();
+        decodedResponseData = null;
         String encodeUsing = encoding != null? encoding : DEFAULT_CHARSET;
         try {
             responseData = response.getBytes(encodeUsing);
@@ -905,15 +902,38 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
             return EMPTY_BA;
         }
         if (contentEncoding != null && responseData.length > 0) {
+            byte[] cached = decodedResponseData;
+            if (cached != null) {
+                return cached;
+            }
             try {
                 byte[] decoded = ResponseDecoderRegistry.decode(contentEncoding, responseData);
-                setDecompressedResponseDataSize(decoded.length);
+                decodedResponseData = decoded;
                 return decoded;
             } catch (IOException e) {
                 log.warn("Failed to decompress response data", e);
             }
         }
         return responseData;
+    }
+
+    protected byte[] getResponseDataPrefix(int maxBytes) {
+        if (responseData == null) {
+            return EMPTY_BA;
+        }
+        if (contentEncoding == null || responseData.length == 0) {
+            return responseData;
+        }
+        byte[] cached = decodedResponseData;
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            return ResponseDecoderRegistry.decodePrefix(contentEncoding, responseData, maxBytes);
+        } catch (IOException e) {
+            log.warn("Failed to decompress response data prefix", e);
+            return responseData;
+        }
     }
 
     /**
@@ -983,36 +1003,14 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
      *
      * @param ct - content type (may be null)
      */
-    public void setEncodingAndType(String ct){
+    public void setEncodingAndType(String ct) {
         if (ct != null) {
-            // Extract charset and store as DataEncoding
-            // N.B. The meta tag:
-            // <META http-equiv="content-type" content="text/html; charset=foobar">
-            // is now processed by HTTPSampleResult#getDataEncodingWithDefault
-            final String charsetPrefix = "charset="; // $NON-NLS-1$
-            int cset = ct.toLowerCase(java.util.Locale.ENGLISH).indexOf(charsetPrefix);
-            if (cset >= 0) {
-                String charSet = ct.substring(cset + charsetPrefix.length());
-                // handle: ContentType: text/plain; charset=ISO-8859-1; format=flowed
-                int semiColon = charSet.indexOf(';');
-                if (semiColon >= 0) {
-                    charSet=charSet.substring(0, semiColon);
-                }
-                // Remove quotes, allowing for a missing closing quote
-                if (charSet.startsWith("\"") || charSet.startsWith("'")) { // $NON-NLS-1$
-                    String quote = charSet.substring(0, 1);
-                    charSet = charSet.substring(1);
-                    if (charSet.endsWith(quote)) {
-                        charSet = charSet.substring(0, charSet.length() - 1);
-                    }
-                }
-                setDataEncoding(charSet);
+            ContentTypeEncodingCache.Parsed parsed =
+                    ContentTypeEncodingCache.parse(ct, NON_BINARY_TYPES, BINARY_TYPES);
+            if (parsed.charset() != null) {
+                setDataEncoding(parsed.charset());
             }
-            if (isBinaryType(ct)) {
-                setDataType(BINARY);
-            } else {
-                setDataType(TEXT);
-            }
+            setDataType(parsed.binary() ? BINARY : TEXT);
         }
     }
 
@@ -1022,19 +1020,8 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
      * @param ct content type
      * @return true if content-type is of type binary.
      */
-    public static boolean isBinaryType(String ct){
-        String contentType = ct.toLowerCase(java.util.Locale.ENGLISH);
-        for (String entry : NON_BINARY_TYPES){
-            if (contentType.startsWith(entry)){
-                return false;
-            }
-        }
-        for (String binaryType : BINARY_TYPES) {
-            if (contentType.startsWith(binaryType)) {
-                return true;
-            }
-        }
-        return false;
+    public static boolean isBinaryType(String ct) {
+        return ContentTypeEncodingCache.isBinaryType(ct, NON_BINARY_TYPES, BINARY_TYPES);
     }
 
     /**
@@ -1895,7 +1882,9 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
     @Override
     public Object clone() {
         try {
-            return super.clone();
+            SampleResult copy = (SampleResult) super.clone();
+            copy.decodedResponseData = null;
+            return copy;
         } catch (CloneNotSupportedException e) {
             throw new IllegalStateException("This should not happen");
         }
@@ -1962,7 +1951,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
     public void setResponseData(byte[] data, String contentEncoding) {
         responseData = data == null ? EMPTY_BA : data;
         this.contentEncoding = contentEncoding;
-        resetDecompressedResponseDataSize();
+        decodedResponseData = null;
         responseDataAsString = null;
     }
 
@@ -1971,7 +1960,8 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
     }
 
     public long getDecompressedResponseDataSize() {
-        return decompressedResponseDataSize();
+        byte[] cached = decodedResponseData;
+        return cached == null ? -1 : cached.length;
     }
 
     public long computeDecompressedResponseDataSize() {
@@ -1981,13 +1971,13 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
         if (!isResponseDataCompressed()) {
             return responseData.length;
         }
-        long decompressedResponseDataSize = decompressedResponseDataSize();
-        if (decompressedResponseDataSize >= 0) {
-            return decompressedResponseDataSize;
+        long cachedSize = getDecompressedResponseDataSize();
+        if (cachedSize >= 0) {
+            return cachedSize;
         }
         try {
             byte[] decoded = ResponseDecoderRegistry.decode(contentEncoding, responseData);
-            setDecompressedResponseDataSize(decoded.length);
+            decodedResponseData = decoded;
             return decoded.length;
         } catch (IOException e) {
             log.warn("Failed to decompress response data", e);

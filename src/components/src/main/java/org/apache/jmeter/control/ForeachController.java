@@ -238,7 +238,11 @@ public class ForeachController extends GenericController implements Serializable
         return true;
     }
 
-    // Prevent entry if nothing to do
+    @Override
+    public boolean runsChildrenConcurrently() {
+        return isParallel();
+    }
+
     @Override
     public Sampler next() {
         if (isParallel()) {

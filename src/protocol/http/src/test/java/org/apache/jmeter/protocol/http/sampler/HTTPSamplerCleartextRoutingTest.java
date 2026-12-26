@@ -27,11 +27,18 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
+import org.apache.jmeter.control.LoopController;
 import org.apache.jmeter.protocol.http.util.HTTPConstants;
 import org.apache.jmeter.threads.JMeterContextService;
+import org.apache.jmeter.threads.JMeterThread;
+import org.apache.jmeter.threads.ListenerNotifier;
+import org.apache.jmeter.threads.ThreadGroup;
 import org.apache.jmeter.util.JMeterUtils;
 import org.apache.jmeter.wiremock.WireMockExtension;
+import org.apache.jorphan.collections.ListedHashTree;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -52,6 +59,7 @@ class HTTPSamplerCleartextRoutingTest {
 
     private static final URL HTTP_URL = url("http://localhost/path");
     private static final URL HTTPS_URL = url("https://localhost/path");
+    private static final String H11_RESPONSE = "HTTP/1.1 200 OK\nContent-Type: text/plain\n";
 
     @BeforeAll
     static void setupJMeterProperties() throws Exception {
@@ -65,6 +73,20 @@ class HTTPSamplerCleartextRoutingTest {
     @AfterEach
     void cleanUp() {
         JMeterContextService.getContext().clear();
+        HTTPSamplerFactory.forgetNegotiatedProtocols();
+        HTTPSamplerFactory.setTlsHttp11ImplOverride(null);
+    }
+
+    private static void newUser() {
+        LoopController loop = new LoopController();
+        loop.setLoops(0);
+        loop.setContinueForever(false);
+        ListedHashTree tree = new ListedHashTree();
+        tree.add(loop);
+        ThreadGroup group = new ThreadGroup();
+        JMeterThread user = new JMeterThread(tree, group, new ListenerNotifier());
+        user.setThreadGroup(group);
+        JMeterContextService.getContext().setThread(user);
     }
 
     private static URL url(String spec) {
@@ -78,6 +100,7 @@ class HTTPSamplerCleartextRoutingTest {
     private static HTTPSamplerProxy sampler(String httpProtocol) {
         HTTPSamplerProxy sampler = new HTTPSamplerProxy(HTTPSamplerFactory.IMPL_HTTP_CLIENT5);
         sampler.setHttpProtocol(httpProtocol);
+        sampler.setUseKeepAlive(true);
         return sampler;
     }
 
@@ -129,6 +152,119 @@ class HTTPSamplerCleartextRoutingTest {
     @Test
     void unknownImplementationIsLeftToTheFactoryToReject() {
         assertFalse(HTTPSamplerFactory.usesHttp11ForCleartext("NoSuchClient", sampler(""), HTTP_URL, true));
+    }
+
+    @Test
+    void tlsHostUsesHttp11ImplementationOnlyAfterNegotiatingHttp11() {
+        newUser();
+        HTTPSamplerProxy negotiated = sampler("");
+        String impl = negotiated.getImplementation();
+        assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, HTTPS_URL),
+                "the first TLS request must negotiate");
+
+        HTTPSamplerFactory.recordNegotiatedProtocol(impl, negotiated, HTTPS_URL, "HTTP/1.1", H11_RESPONSE);
+
+        assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, HTTPS_URL),
+                "a user that already negotiated keeps its connection");
+        newUser();
+        assertTrue(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, HTTPS_URL),
+                "a user that first reaches a known HTTP/1.1 host starts on the HTTP/1.1 implementation");
+        assertTrue(HTTPSamplerFactory.usesHttp11Impl(
+                impl, sampler(HTTPSamplerBase.HTTP_PROTOCOL_NEGOTIATE), HTTPS_URL),
+                "HTTP_PROTOCOL_NEGOTIATE also routes to HTTP/1.1 after ALPN");
+        assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, url("https://other.example/path")),
+                "what one host negotiated says nothing about another");
+        assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, sampler(HTTPSamplerBase.HTTP_PROTOCOL_HTTP_2), HTTPS_URL),
+                "an explicit HTTP/2 sampler keeps its implementation");
+        HTTPSamplerProxy noKeepAlive = sampler("");
+        noKeepAlive.setUseKeepAlive(false);
+        assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, noKeepAlive, HTTPS_URL),
+                "a sampler with keep-alive disabled stays on the negotiating client to preserve Connection semantics");
+    }
+
+    @Test
+    void tlsHostThatNegotiatedHttp2KeepsNegotiatingImplementation() {
+        HTTPSamplerProxy negotiated = sampler("");
+        String impl = negotiated.getImplementation();
+
+        HTTPSamplerFactory.recordNegotiatedProtocol(impl, negotiated, HTTPS_URL, "HTTP/2", "");
+        HTTPSamplerFactory.recordNegotiatedProtocol(impl, negotiated, HTTPS_URL, "", null);
+
+        assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, HTTPS_URL));
+    }
+
+    @Test
+    void tlsHostAdvertisingAnAlternativeServiceKeepsNegotiatingImplementation() {
+        HTTPSamplerProxy negotiated = sampler("");
+        String impl = negotiated.getImplementation();
+
+        HTTPSamplerFactory.recordNegotiatedProtocol(impl, negotiated, HTTPS_URL, "HTTP/1.1",
+                "HTTP/1.1 200 OK\nAlt-Svc: h3=\":443\"; ma=86400\n");
+
+        assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, HTTPS_URL),
+                "the HTTP/3 upgrade needs later requests to reach the negotiating client");
+    }
+
+    @Test
+    void tlsRoutingAfterNegotiationCanBeDisabled() {
+        HTTPSamplerFactory.setTlsHttp11ImplOverride(Boolean.FALSE);
+        HTTPSamplerProxy negotiated = sampler("");
+        String impl = negotiated.getImplementation();
+
+        HTTPSamplerFactory.recordNegotiatedProtocol(impl, negotiated, HTTPS_URL, "HTTP/1.1", H11_RESPONSE);
+
+        assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, HTTPS_URL));
+    }
+
+    @Test
+    void anotherUserNegotiatesWithoutWaitingForFirstResponseByDefault() throws Exception {
+        newUser();
+        HTTPSamplerProxy owner = sampler("");
+        String impl = owner.getImplementation();
+        var probe = HTTPSamplerFactory.beginNegotiationProbe(impl, owner, HTTPS_URL);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var choice = executor.submit(() -> {
+                newUser();
+                try {
+                    return HTTPSamplerFactory.usesHttp11Impl(impl, sampler(""), HTTPS_URL);
+                } finally {
+                    JMeterContextService.getContext().clear();
+                }
+            });
+            assertFalse(choice.get(500, TimeUnit.MILLISECONDS));
+            assertFalse(probe.future.isDone());
+        } finally {
+            HTTPSamplerFactory.finishNegotiationProbe(HTTPS_URL, probe, impl, owner, null);
+        }
+    }
+
+    @Test
+    void inFlightProbeNeverBlocksOwnerRedirectsOrEmbeddedResourcesAndNormalizesOriginKey() {
+        newUser();
+        HTTPSamplerProxy negotiated = sampler("");
+        String impl = negotiated.getImplementation();
+        URL withDefaultPort = url("https://user:pass@LOCALHOST:443/a");
+        assertEquals("localhost:443", HTTPSamplerFactory.tlsOriginKey(HTTPS_URL));
+        assertEquals("localhost:443", HTTPSamplerFactory.tlsOriginKey(withDefaultPort));
+
+        var probe = HTTPSamplerFactory.beginNegotiationProbe(impl, negotiated, HTTPS_URL);
+        try {
+            long start = System.nanoTime();
+            // Owner's own embedded resource and redirect must not self-wait on its own probe.
+            assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, HTTPS_URL, false, 1));
+            assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, HTTPS_URL, true, 0));
+            assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, withDefaultPort, false, 0));
+            long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue(elapsedMs < 200, "Probing user must never wait on its own probe, took " + elapsedMs + "ms");
+
+            // Early completion resolves the origin before resultProcessing finishes.
+            HTTPSamplerFactory.completeEarlyTlsProbe(impl, negotiated, HTTPS_URL, "HTTP/1.1", false);
+            assertTrue(probe.future.isDone());
+            newUser();
+            assertTrue(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, withDefaultPort, false, 0));
+        } finally {
+            HTTPSamplerFactory.finishNegotiationProbe(HTTPS_URL, probe, impl, negotiated, null);
+        }
     }
 
     @ParameterizedTest

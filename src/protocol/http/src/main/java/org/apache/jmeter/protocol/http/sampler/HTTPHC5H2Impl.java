@@ -25,7 +25,6 @@ import java.net.SocketAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
-import java.nio.channels.SelectionKey;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.util.HashMap;
@@ -36,14 +35,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Supplier;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSession;
@@ -101,7 +97,6 @@ import org.apache.hc.client5.http.ssl.NoopHostnameVerifier;
 import org.apache.hc.core5.concurrent.BasicFuture;
 import org.apache.hc.core5.concurrent.DefaultThreadFactory;
 import org.apache.hc.core5.concurrent.FutureCallback;
-import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ConnectionClosedException;
 import org.apache.hc.core5.http.EntityDetails;
 import org.apache.hc.core5.http.Header;
@@ -116,7 +111,6 @@ import org.apache.hc.core5.http.URIScheme;
 import org.apache.hc.core5.http.config.Lookup;
 import org.apache.hc.core5.http.config.RegistryBuilder;
 import org.apache.hc.core5.http.message.BufferedHeader;
-import org.apache.hc.core5.http.message.StatusLine;
 import org.apache.hc.core5.http.nio.ssl.TlsStrategy;
 import org.apache.hc.core5.http.protocol.HttpContext;
 import org.apache.hc.core5.http2.H2ConnectionException;
@@ -125,7 +119,6 @@ import org.apache.hc.core5.io.CloseMode;
 import org.apache.hc.core5.net.NamedEndpoint;
 import org.apache.hc.core5.reactor.ConnectionInitiator;
 import org.apache.hc.core5.reactor.IOReactorConfig;
-import org.apache.hc.core5.reactor.IOSession;
 import org.apache.hc.core5.util.CharArrayBuffer;
 import org.apache.hc.core5.util.TimeValue;
 import org.apache.hc.core5.util.Timeout;
@@ -137,7 +130,6 @@ import org.apache.jmeter.protocol.http.control.DNSCacheManager;
 import org.apache.jmeter.protocol.http.util.ConversionUtils;
 import org.apache.jmeter.protocol.http.util.HTTPConstants;
 import org.apache.jmeter.samplers.SampleResult;
-import org.apache.jmeter.testelement.property.JMeterProperty;
 import org.apache.jmeter.threads.JMeterContextService;
 import org.apache.jmeter.threads.JMeterThread;
 import org.apache.jmeter.threads.JMeterVariables;
@@ -223,15 +215,19 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
 
     /**
-     * I/O threads of a shared client, default one per core. A reactor thread also runs the TLS
-     * handshakes of its connections (about 1,400 per second with the JDK's TLS), so a small
-     * number caps the rate of new connections: with 2 threads a test of 3,000 new TLS users per
-     * second ran out of memory. Fewer threads use less CPU on kept-alive traffic (HTTP/2 at
-     * 5,000 requests/s: about 116 us per request with 1 thread against 145-174 with 14), so
-     * lower it only for tests that open few connections.
+     * I/O threads of a shared client. Capped at 8 (and scaled to ~2/3 of cores on smaller hosts)
+     * so the I/O reactor leaves CPU headroom for virtual-thread workers and avoids selector/cache
+     * thrashing on high-core-count hosts. With native BoringSSL TLS ({@code https.native_tls}),
+     * 4-8 reactor threads sustain well over 15,000 TLS handshakes/s while cutting kept-alive
+     * HTTP/2 CPU significantly compared to spawning one reactor thread per core.
      */
     private static final int SHARED_REACTOR_THREADS = Math.max(1, JMeterUtils.getPropDefault(
-            "httpsampler.hc5.h2.shared_reactor_threads", Runtime.getRuntime().availableProcessors()));
+            "httpsampler.hc5.h2.shared_reactor_threads", defaultSharedReactorThreads()));
+
+    private static int defaultSharedReactorThreads() {
+        int cores = Runtime.getRuntime().availableProcessors();
+        return Math.max(1, Math.min(8, Math.min(cores, Math.max(4, (cores * 2) / 3))));
+    }
 
     private static final UserConnectionRouter USER_CONNECTION_ROUTER = new UserConnectionRouter();
 
@@ -270,6 +266,10 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
     private HTTPHC5Impl kerberosClient;
     private volatile HTTPHC5Impl activeKerberosClient;
+    private int bodyBufferHint = BufferedAsyncResponseConsumer.DEFAULT_INITIAL_CAPACITY;
+    private Map<HttpClientKey, HttpClientState> lastOwnerClients;
+    private HttpClientKey lastClientKey;
+    private HttpClientState lastClientState;
 
     HTTPHC5H2Impl(HTTPSamplerBase testElement) {
         super(testElement);
@@ -322,8 +322,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                     clientContext.setCredentialsProvider(clientState.credentialsProvider);
                 }
                 httpRequest = createHttpRequest(toUri(url), method, areFollowingRedirect);
-                setupRequest(url, httpRequest, res);
-                removeHeadersUnsupportedByHttp2(httpRequest);
+                setupRequest(url, httpRequest, res, false);
                 setupPreemptiveBasicAuth(url, httpRequest);
                 setupLocalAddress(clientContext);
             } catch (Exception e) {
@@ -352,22 +351,31 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                 clientContext.setAttribute(HTTPHC5Impl.CONTEXT_ATTRIBUTE_SAMPLER_RESULT, res);
                 clientContext.setAttribute(CONTEXT_ATTRIBUTE_CONNECTION_MANAGER, clientState.getConnectionManager());
                 boolean sse = testElement instanceof HTTPSamplerProxy proxy && proxy.isSseEnabled();
-                if (HttpClientTuning.DIRECT_ASYNC && !sse && httpRequest.getEntity() == null) {
+                if (HttpClientTuning.DIRECT_ASYNC && !sse
+                        && BufferedAsyncResponseConsumer.canExecuteDirectly(httpRequest.getEntity())) {
                     BufferedAsyncResponseConsumer direct = BufferedAsyncResponseConsumer.execute(
                             clientState.asyncClient, httpRequest, clientContext, res, getResponseTimeout(),
-                            responseTimeout());
+                            responseTimeout(), testElement.effectiveResponseProcessingMode(), bodyBufferHint);
                     try {
-                        fillSampleResult(res, httpRequest, clientContext, clientState, direct.response());
+                        if (direct.isStreamed()) {
+                            fillSampleResult(res, httpRequest, clientContext, clientState, direct.response(),
+                                    direct.response().getEntity(), null);
+                        } else {
+                            fillSampleResult(res, httpRequest, clientContext, clientState, direct.httpResponse(),
+                                    null, direct);
+                            bodyBufferHint = direct.updatedBufferHint(bodyBufferHint);
+                        }
                     } finally {
                         direct.finish();
                     }
                     direct.applyLatency(res);
                 } else {
-                    // Request bodies and SSE streams keep the classic facade over the async client.
+                    // Streaming request bodies and SSE streams keep the classic facade over the async client.
                     CloseableHttpClient client = sse
                             ? new SseHttpClient(clientState.asyncClient, responseTimeout()) : clientState.getClient();
                     client.execute(httpRequest, clientContext, httpResponse -> {
-                        fillSampleResult(res, httpRequest, clientContext, clientState, httpResponse);
+                        fillSampleResult(res, httpRequest, clientContext, clientState, httpResponse,
+                                httpResponse.getEntity(), null);
                         return null;
                     });
                 }
@@ -455,12 +463,9 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         return false;
     }
 
-    private void fillSampleResult(
-            HTTPSampleResult res,
-            HttpUriRequestBase httpRequest,
-            HttpClientContext clientContext,
-            HttpClientState clientState,
-            ClassicHttpResponse httpResponse) throws IOException {
+    private void fillSampleResult(HTTPSampleResult res, HttpUriRequestBase httpRequest,
+            HttpClientContext clientContext, HttpClientState clientState,
+            HttpResponse httpResponse, HttpEntity entity, BufferedAsyncResponseConsumer direct) throws IOException {
         HttpRequest request = clientContext.getRequest();
         if (request == null) {
             request = httpRequest;
@@ -472,23 +477,30 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
             res.setContentType(ct);
             res.setEncodingAndType(ct);
         }
-        StatusLine statusLine = new StatusLine(httpResponse);
-        int statusCode = statusLine.getStatusCode();
-        res.setResponseCode(Integer.toString(statusCode));
-        res.setProtocolVersion(formatProtocolVersion(statusLine.getProtocolVersion()));
+        int statusCode = httpResponse.getCode();
+        ProtocolVersion protocolVersion = httpResponse.getVersion();
+        if (protocolVersion == null) {
+            protocolVersion = HttpVersion.HTTP_1_1;
+        }
+        String reasonPhrase = httpResponse.getReasonPhrase();
+        res.setResponseCode(formatStatusCode(statusCode));
+        res.setProtocolVersion(formatProtocolVersion(protocolVersion));
+        HTTPSamplerFactory.completeEarlyTlsProbe(
+                testElement.getImplementation(), testElement, res.getURL(),
+                res.getProtocolVersion(), httpResponse.containsHeader("Alt-Svc"));
         boolean successful = isSuccessCode(statusCode);
         recordNetworkEndpointsIfNeeded(clientContext, res, successful, clientState);
-        res.setSentBytes(HTTPHC5Metrics.estimateSentBytes(request, statusLine.getProtocolVersion().getMajor() >= 2
-                ? "HTTP/2"
-                : "HTTP/1.1"));
+        res.setSentBytes(HTTPHC5Metrics.estimateSentBytes(request, protocolVersion.getMajor() >= 2
+                ? "HTTP/2" : "HTTP/1.1"));
         if (testElement instanceof HTTPSamplerProxy proxy && proxy.isSseEnabled()) {
             captureResponseHeaders(res, httpResponse, deferDiagnosticHeaders());
             updateUrlAfterRedirect(clientContext, res);
             saveConnectionCookies(httpResponse, res.getURL(), getCookieManager());
         }
-        HttpEntity entity = httpResponse.getEntity();
         long bodyBytes = 0;
-        if (entity == null) {
+        if (direct != null) {
+            bodyBytes = direct.applyBufferedBody(res, testElement);
+        } else if (entity == null) {
             res.latencyEnd();
             res.setResponseData(new byte[0]);
         } else {
@@ -501,8 +513,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         }
         res.sampleEnd();
         currentRequest = null;
-        res.setResponseCode(Integer.toString(statusCode));
-        res.setResponseMessage(statusLine.getReasonPhrase());
+        res.setResponseMessage(reasonPhrase);
         res.setSuccessful(successful);
         captureResponseHeaders(res, httpResponse, deferDiagnosticHeaders());
         if (res.isRedirect()) {
@@ -523,18 +534,28 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
     private HttpClientState setupClient(HttpClientKey key) throws GeneralSecurityException {
         Map<HttpClientKey, HttpClientState> clients = getThreadLocalClients();
-        synchronized (clients) {
-            HttpClientState clientState = clients.get(key);
-            if (clientState != null) {
-                return clientState;
-            }
-            clientState = createClientState(key);
-            clients.put(key, clientState);
-            return clientState;
+        if (clients == lastOwnerClients && key.equals(lastClientKey)) {
+            return lastClientState;
         }
+        HttpClientState clientState;
+        synchronized (clients) {
+            clientState = clients.get(key);
+            if (clientState == null) {
+                clientState = createClientState(key, clients);
+                clients.put(key, clientState);
+                if (clients instanceof OwnerClients ownerClients && clients.size() > 1) {
+                    ownerClients.multiOrigin = true;
+                }
+            }
+        }
+        lastOwnerClients = clients;
+        lastClientKey = key;
+        lastClientState = clientState;
+        return clientState;
     }
 
-    private HttpClientState createClientState(HttpClientKey key) throws GeneralSecurityException {
+    private HttpClientState createClientState(HttpClientKey key, Map<HttpClientKey, HttpClientState> clients)
+            throws GeneralSecurityException {
         DnsResolver resolver = createDnsResolver();
         HttpHost proxy = key.hasProxy ? new HttpHost(key.proxyScheme, key.proxyHost, key.proxyPort) : null;
         Credentials proxyCredentials = createProxyCredentials(key);
@@ -545,11 +566,13 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         CredentialsStore credentialsProvider =
                 new ManagedCredentialsProvider(getAuthManager(), proxyAuthScope, proxyCredentials);
         Lookup<org.apache.hc.client5.http.auth.AuthSchemeFactory> authSchemeRegistry = createAuthSchemeRegistry();
-        H2RouteReuseConnectionManager connectionManager = createConnectionManager(resolver, key);
+        H2RouteReuseConnectionManager connectionManager = createConnectionManager(resolver, key, clients);
         if (JMeterUtils.getPropDefault(SHARED_REACTOR, true)) {
             IOReactorConfig reactorConfig = createIOReactorConfig();
+            SharedClientKey sharedKey = new SharedClientKey(key.hasProxy, key.proxyScheme, key.proxyHost,
+                    key.proxyPort, reactorConfig.getSoTimeout(), reactorConfig.isSoKeepAlive());
             SharedAsyncClients.Shared<SharedClientKey> shared = SHARED_ASYNC_CLIENTS.acquire(
-                    new SharedClientKey(key, reactorConfig.getSoTimeout(), reactorConfig.isSoKeepAlive()),
+                    sharedKey,
                     () -> createClient(key, USER_CONNECTION_ROUTER, proxy, null, cookieSpecRegistry,
                             authSchemeRegistry, true));
             HttpClientState state = new HttpClientState(HttpAsyncClients.classic(shared.client(), responseTimeout()),
@@ -575,10 +598,9 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         return state;
     }
 
-    // VisibleForTesting: shared clients serving a target on this port
-    static int sharedClientCount(int targetPort) {
-        String suffix = ":" + targetPort;
-        return SHARED_ASYNC_CLIENTS.count(key -> key.clientKey().authority.endsWith(suffix));
+    // VisibleForTesting: active shared clients matching this reactor socket timeout
+    static int sharedClientCount(Timeout soTimeout) {
+        return SHARED_ASYNC_CLIENTS.count(key -> Objects.equals(key.soTimeout(), soTimeout));
     }
 
     private Map<HttpClientKey, HttpClientState> getThreadLocalClients() {
@@ -598,9 +620,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
             org.apache.jmeter.protocol.sse.SseSessions.current().registerTransportCleanup(
                     cacheKey, () -> closeThreadLocalConnections(cacheKey));
         }
-        return HTTPCLIENTS_CACHE_PER_JMETER_THREAD.computeIfAbsent(
-                cacheKey,
-                ignored -> new HashMap<>(5));
+        return HTTPCLIENTS_CACHE_PER_JMETER_THREAD.computeIfAbsent(cacheKey, ignored -> new OwnerClients());
     }
 
     private static Object getJMeterThreadCacheKey() {
@@ -648,7 +668,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         if (connectionManager instanceof H2RouteReuseConnectionManager manager) {
             builder.setIOSessionListener(manager.sessionTracker);
         } else if (DEBUG_CONNECTION_CLOSURE) {
-            builder.setIOSessionListener(new H2ConnectionClosureDebugSessionListener(key.toString()));
+            builder.setIOSessionListener(new H2ClosureDebug.SessionListener(key.toString(), true));
         }
         return builder.build();
     }
@@ -678,7 +698,8 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
     private H2RouteReuseConnectionManager createConnectionManager(
             DnsResolver resolver,
-            HttpClientKey key)
+            HttpClientKey key,
+            Map<HttpClientKey, HttpClientState> clients)
             throws GeneralSecurityException {
         // Resolve a rotating global alias once per client, never per sample.
         AsyncClientIdentity identity = key.clientIdentity != null ? key.clientIdentity
@@ -697,8 +718,9 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                         .build();
         H2RouteReuseConnectionManager manager = new H2RouteReuseConnectionManager(poolingConnectionManager, key.toString());
         if (key.coalescing && !key.hasProxy) {
-            Map<HttpClientKey, HttpClientState> clients = getThreadLocalClients();
-            manager.coalescing = new H2ConnectionCoalescing(identity, resolver, () -> {
+            java.util.function.BooleanSupplier hasPeers = clients instanceof OwnerClients ownerClients
+                    ? () -> ownerClients.multiOrigin : () -> true;
+            manager.coalescing = new H2ConnectionCoalescing(identity, resolver, hasPeers, () -> {
                 synchronized (clients) {
                     return clients.values().stream().map(value -> value.connectionManager.coalescing)
                             .filter(Objects::nonNull).toList();
@@ -775,13 +797,13 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         }
     }
 
-    private static final class H2RouteReuseConnectionManager implements AsyncClientConnectionManager {
+    private static final class H2RouteReuseConnectionManager implements UserConnectionRouter.SelfOwnedManager {
         private final PoolingAsyncClientConnectionManager delegate;
         private final String authority;
         private H2ConnectionCoalescing coalescing;
         private final Map<HttpRoute, EndpointLease> activeLeases = new HashMap<>();
+        private EndpointLease activeHead;
         private final ConcurrentMap<HttpRoute, RouteLeaseState> routeStates = new ConcurrentHashMap<>();
-        private final ConcurrentMap<AsyncConnectionEndpoint, HttpRoute> endpointRoutes = new ConcurrentHashMap<>();
         private final ConcurrentMap<String, NetworkEndpoint> networkEndpointsByFirstHop = new ConcurrentHashMap<>();
         // Connections opened through this manager, so that a reset can close idle pooled ones at once
         private final Set<ManagedAsyncClientConnection> connections = ConcurrentHashMap.newKeySet();
@@ -790,7 +812,35 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         private H2RouteReuseConnectionManager(PoolingAsyncClientConnectionManager delegate, String authority) {
             this.delegate = delegate;
             this.authority = authority;
-            sessionTracker = DEBUG_CONNECTION_CLOSURE ? new H2ConnectionClosureDebugSessionListener(authority) : new H2SessionTracker();
+            sessionTracker = DEBUG_CONNECTION_CLOSURE
+                    ? new H2ClosureDebug.SessionListener(authority, true) : new H2SessionTracker();
+        }
+
+        private void linkLease(EndpointLease lease) {
+            lease.next = activeHead;
+            if (activeHead != null) {
+                activeHead.prev = lease;
+            }
+            activeHead = lease;
+        }
+
+        private void unlinkLease(EndpointLease lease) {
+            EndpointLease prev = lease.prev;
+            EndpointLease next = lease.next;
+            if (prev != null) {
+                prev.next = next;
+            } else if (activeHead == lease) {
+                activeHead = next;
+            }
+            if (next != null) {
+                next.prev = prev;
+            }
+            lease.prev = null;
+            lease.next = null;
+        }
+
+        private static HttpRoute routeOf(AsyncConnectionEndpoint endpoint) {
+            return endpoint instanceof EndpointLease lease ? lease.route : null;
         }
 
         @Override
@@ -812,7 +862,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                 if (active != null && active.isConnected() && active.getInfo() != null
                         && HttpVersion.HTTP_2_0.equals(active.getInfo().getProtocol())) {
                     EndpointLease shared = active.share();
-                    endpointRoutes.put(shared, route);
+                    linkLease(shared);
                     BasicFuture<AsyncConnectionEndpoint> future = new BasicFuture<>(callback);
                     future.completed(shared);
                     return future;
@@ -848,11 +898,11 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
             return delegate.lease(id, route, state, requestTimeout, new FutureCallback<>() {
                 @Override
                 public void completed(AsyncConnectionEndpoint endpoint) {
-                    EndpointLease lease = new EndpointLease(endpoint);
+                    EndpointLease lease = new EndpointLease(H2RouteReuseConnectionManager.this, route, endpoint);
                     synchronized (activeLeases) {
                         activeLeases.put(route, lease);
+                        linkLease(lease);
                     }
-                    endpointRoutes.put(lease, route);
                     routeState.leaseCompleted(lease);
                     if (DEBUG_CONNECTION_CLOSURE) {
                         logConnectionClosureDebug(
@@ -894,20 +944,23 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
             if (DEBUG_CONNECTION_CLOSURE) {
                 logConnectionClosureDebug(
                         "manager release authority={} route={} endpoint={} state={} keepAlive={} thread={}",
-                        authority, endpointRoutes.get(endpoint), endpointIdentity(endpoint), state, keepAlive,
+                        authority, routeOf(endpoint), endpointIdentity(endpoint), state, keepAlive,
                         Thread.currentThread().getName());
             }
             if (endpoint instanceof H2ConnectionCoalescing.BorrowedEndpoint borrowed) {
                 borrowed.release(state, keepAlive);
                 return;
             }
-            HttpRoute route = endpointRoutes.remove(endpoint);
             if (endpoint instanceof EndpointLease lease) {
                 synchronized (activeLeases) {
+                    unlinkLease(lease);
                     if (!lease.release()) {
                         return;
                     }
-                    activeLeases.computeIfPresent(route, (key, active) -> active.root == lease.root ? null : active);
+                    EndpointLease active = activeLeases.get(lease.route);
+                    if (active != null && active.root == lease.root) {
+                        activeLeases.remove(lease.route);
+                    }
                     delegate.release(lease.root.endpoint, state, keepAlive);
                 }
             } else {
@@ -926,7 +979,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                 closed.failed(new ConnectionClosedException("Coalesced HTTP/2 connection closed before use"));
                 return closed;
             }
-            HttpRoute route = endpointRoutes.get(endpoint);
+            HttpRoute route = routeOf(endpoint);
             RouteLeaseState routeState = route == null ? null : routeStates.get(route);
             logConnectionClosureDebug(
                     "manager connect-start authority={} route={} endpoint={} connectTimeout={} attachment={} thread={}",
@@ -963,13 +1016,8 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                     });
         }
 
-        private void connectCompleted(
-                HttpRoute route,
-                RouteLeaseState routeState,
+        private void connectCompleted(HttpRoute route, RouteLeaseState routeState,
                 AsyncConnectionEndpoint connectedEndpoint) {
-            if (route != null) {
-                endpointRoutes.put(connectedEndpoint, route);
-            }
             if (routeState != null) {
                 routeState.connectCompleted(connectedEndpoint);
             }
@@ -980,11 +1028,8 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                     Thread.currentThread().getName());
         }
 
-        private void connectFailed(
-                HttpRoute route,
-                RouteLeaseState routeState,
-                AsyncConnectionEndpoint endpoint,
-                Exception ex) {
+        private void connectFailed(HttpRoute route, RouteLeaseState routeState,
+                AsyncConnectionEndpoint endpoint, Exception ex) {
             if (routeState != null) {
                 routeState.releaseLeaseTurn();
             }
@@ -994,10 +1039,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                     exceptionSummary(ex));
         }
 
-        private void connectCancelled(
-                HttpRoute route,
-                RouteLeaseState routeState,
-                AsyncConnectionEndpoint endpoint) {
+        private void connectCancelled(HttpRoute route, RouteLeaseState routeState, AsyncConnectionEndpoint endpoint) {
             if (routeState != null) {
                 routeState.releaseLeaseTurn();
             }
@@ -1010,7 +1052,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         public void upgrade(AsyncConnectionEndpoint endpoint, Object attachment, HttpContext context) {
             logConnectionClosureDebug(
                     "manager upgrade authority={} route={} endpoint={} attachment={} thread={}",
-                    authority, endpointRoutes.get(endpoint), endpointIdentity(endpoint), attachment,
+                    authority, routeOf(endpoint), endpointIdentity(endpoint), attachment,
                     Thread.currentThread().getName());
             delegate.upgrade(unwrap(endpoint), attachment, context);
         }
@@ -1020,7 +1062,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                 FutureCallback<AsyncConnectionEndpoint> callback) {
             logConnectionClosureDebug(
                     "manager upgrade-async authority={} route={} endpoint={} attachment={} thread={}",
-                    authority, endpointRoutes.get(endpoint), endpointIdentity(endpoint), attachment,
+                    authority, routeOf(endpoint), endpointIdentity(endpoint), attachment,
                     Thread.currentThread().getName());
             delegate.upgrade(unwrap(endpoint), attachment, context, new FutureCallback<>() {
                 @Override public void completed(AsyncConnectionEndpoint upgraded) { callback.completed(endpoint); }
@@ -1049,12 +1091,19 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
          * thread busy until the reply arrives, which costs CPU for a full round trip.
          */
         void closeConnections(CloseMode closeMode) {
-            for (AsyncConnectionEndpoint endpoint : endpointRoutes.keySet()) {
+            java.util.List<EndpointLease> snapshot = new java.util.ArrayList<>();
+            synchronized (activeLeases) {
+                for (EndpointLease cur = activeHead; cur != null; cur = cur.next) {
+                    snapshot.add(cur);
+                }
+                activeHead = null;
+                activeLeases.clear();
+            }
+            for (EndpointLease lease : snapshot) {
                 warnConnectionClosureDebug(
                         "manager closeConnections endpoint-close localClose=true authority={} route={} endpoint={} closeMode={} thread={}",
-                        authority, endpointRoutes.get(endpoint), endpointIdentity(endpoint), closeMode,
-                        Thread.currentThread().getName());
-                endpoint.close(closeMode);
+                        authority, lease.route, endpointIdentity(lease), closeMode, Thread.currentThread().getName());
+                lease.close(closeMode);
             }
             if (closeMode == CloseMode.IMMEDIATE) {
                 // The pool closes idle connections gracefully, so close them here first
@@ -1065,13 +1114,9 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
             }
             warnConnectionClosureDebug(
                     "manager closeConnections closeIdle localClose=true authority={} endpointCount={} routeCount={} thread={}",
-                    authority, endpointRoutes.size(), routeStates.size(), Thread.currentThread().getName());
+                    authority, snapshot.size(), routeStates.size(), Thread.currentThread().getName());
             delegate.closeIdle(TimeValue.ZERO_MILLISECONDS);
             routeStates.clear();
-            synchronized (activeLeases) {
-                activeLeases.clear();
-            }
-            endpointRoutes.clear();
             networkEndpointsByFirstHop.clear();
         }
 
@@ -1087,21 +1132,35 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
         /** HttpClient 5.6 only shares a new H2 pool entry after its first exchange returns.
          * Keep that first lease available to concurrent streams even when it is long-lived. */
-        private static final class EndpointLease extends AsyncConnectionEndpoint {
+        private static final class EndpointLease extends AsyncConnectionEndpoint
+                implements UserConnectionRouter.OwnedEndpoint {
+            private final H2RouteReuseConnectionManager manager;
+            private final HttpRoute route;
             private final EndpointLease root;
             private final AsyncConnectionEndpoint endpoint;
+            private EndpointLease prev;
+            private EndpointLease next;
             private int references = 1;
             private boolean released;
             private volatile boolean streamOnly;
 
-            EndpointLease(AsyncConnectionEndpoint endpoint) {
+            EndpointLease(H2RouteReuseConnectionManager manager, HttpRoute route, AsyncConnectionEndpoint endpoint) {
+                this.manager = manager;
+                this.route = route;
                 this.endpoint = endpoint;
                 root = this;
             }
 
             EndpointLease(EndpointLease root) {
+                this.manager = root.manager;
+                this.route = root.route;
                 this.root = root;
-                endpoint = root.endpoint;
+                this.endpoint = root.endpoint;
+            }
+
+            @Override
+            public AsyncClientConnectionManager owner() {
+                return manager;
             }
 
             EndpointLease share() {
@@ -1253,151 +1312,19 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
     }
 
     private static void logConnectionClosureDebug(String message, Object... args) {
-        if (DEBUG_CONNECTION_CLOSURE) {
-            log.info("[H2 closure debug] " + message, args);
-        }
+        H2ClosureDebug.log(DEBUG_CONNECTION_CLOSURE, message, args);
     }
 
     private static void warnConnectionClosureDebug(String message, Object... args) {
-        if (DEBUG_CONNECTION_CLOSURE) {
-            log.warn("[H2 closure debug] " + message, args);
-        }
+        H2ClosureDebug.warn(DEBUG_CONNECTION_CLOSURE, message, args);
     }
 
-    private static String formatSession(IOSession session) {
-        if (session == null) {
-            return "<null-session>";
-        }
-        try {
-            return "sessionId=" + session.getId()
-                    + " status=" + session.getStatus()
-                    + " local=" + formatEndpoint(session.getLocalAddress())
-                    + " remote=" + formatEndpoint(session.getRemoteAddress())
-                    + " eventMask=" + formatEventMask(session.getEventMask())
-                    + " timeout=" + session.getSocketTimeout()
-                    + " lastRead=" + session.getLastReadTime()
-                    + " lastWrite=" + session.getLastWriteTime()
-                    + " hasCommands=" + session.hasCommands();
-        } catch (RuntimeException e) {
-            return "sessionId=" + session.getId() + " <format-error " + e.getClass().getName() + ": "
-                    + e.getMessage() + '>';
-        }
-    }
-
-    private static String formatEventMask(int eventMask) {
-        if (eventMask == 0) {
-            return "0";
-        }
-        StringBuilder buffer = new StringBuilder();
-        appendEventMask(buffer, eventMask, SelectionKey.OP_CONNECT, "CONNECT");
-        appendEventMask(buffer, eventMask, SelectionKey.OP_ACCEPT, "ACCEPT");
-        appendEventMask(buffer, eventMask, SelectionKey.OP_READ, "READ");
-        appendEventMask(buffer, eventMask, SelectionKey.OP_WRITE, "WRITE");
-        int knownMask = SelectionKey.OP_CONNECT | SelectionKey.OP_ACCEPT | SelectionKey.OP_READ | SelectionKey.OP_WRITE;
-        int unknownMask = eventMask & ~knownMask;
-        if (unknownMask != 0) {
-            if (buffer.length() > 0) {
-                buffer.append('|');
-            }
-            buffer.append("0x").append(Integer.toHexString(unknownMask));
-        }
-        return buffer.toString();
-    }
-
-    private static void appendEventMask(StringBuilder buffer, int eventMask, int value, String name) {
-        if ((eventMask & value) == 0) {
-            return;
-        }
-        if (buffer.length() > 0) {
-            buffer.append('|');
-        }
-        buffer.append(name);
-    }
-
-    /** Formats the endpoint only when a debug message is actually logged. */
     private static Object endpointIdentity(AsyncConnectionEndpoint endpoint) {
-        return new Object() {
-            @Override
-            public String toString() {
-                return formatEndpointIdentity(endpoint);
-            }
-        };
-    }
-
-    private static String formatEndpointIdentity(AsyncConnectionEndpoint endpoint) {
-        if (endpoint == null) {
-            return "<null-endpoint>";
-        }
-        try {
-            return endpoint.getClass().getSimpleName()
-                    + '@' + Integer.toHexString(System.identityHashCode(endpoint))
-                    + " connected=" + endpoint.isConnected()
-                    + " info=" + endpoint.getInfo();
-        } catch (RuntimeException e) {
-            return endpoint.getClass().getSimpleName()
-                    + '@' + Integer.toHexString(System.identityHashCode(endpoint))
-                    + " <format-error " + e.getClass().getName() + ": " + e.getMessage() + '>';
-        }
+        return H2ClosureDebug.endpointIdentity(endpoint);
     }
 
     private static String exceptionSummary(Exception ex) {
-        if (ex == null) {
-            return "<null-exception>";
-        }
-        return ex.getClass().getName()
-                + ": " + ex.getMessage()
-                + " connectionClosed=" + (ex instanceof ConnectionClosedException);
-    }
-
-    private static final class H2ConnectionClosureDebugSessionListener extends H2SessionTracker {
-        private final String authority;
-
-        private H2ConnectionClosureDebugSessionListener(String authority) {
-            this.authority = authority;
-        }
-
-        @Override
-        public void connected(IOSession session) {
-            super.connected(session);
-            logConnectionClosureDebug("session connected authority={} thread={} {}",
-                    authority, Thread.currentThread().getName(), formatSession(session));
-        }
-
-        @Override
-        public void startTls(IOSession session) {
-            logConnectionClosureDebug("session startTls authority={} thread={} {}",
-                    authority, Thread.currentThread().getName(), formatSession(session));
-        }
-
-        @Override
-        public void inputReady(IOSession session) {
-            logConnectionClosureDebug("session inputReady authority={} thread={} {}",
-                    authority, Thread.currentThread().getName(), formatSession(session));
-        }
-
-        @Override
-        public void outputReady(IOSession session) {
-            logConnectionClosureDebug("session outputReady authority={} thread={} {}",
-                    authority, Thread.currentThread().getName(), formatSession(session));
-        }
-
-        @Override
-        public void timeout(IOSession session) {
-            warnConnectionClosureDebug("session timeout authority={} thread={} {}",
-                    authority, Thread.currentThread().getName(), formatSession(session));
-        }
-
-        @Override
-        public void exception(IOSession session, Exception ex) {
-            warnConnectionClosureDebug("session exception authority={} thread={} {} exception={}",
-                    authority, Thread.currentThread().getName(), formatSession(session), exceptionSummary(ex));
-        }
-
-        @Override
-        public void disconnected(IOSession session) {
-            warnConnectionClosureDebug("session disconnected authority={} thread={} {}",
-                    authority, Thread.currentThread().getName(), formatSession(session));
-        }
+        return H2ClosureDebug.exceptionSummary(ex);
     }
 
     private static final class NetworkEndpoint {
@@ -1468,6 +1395,11 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         ClientTlsStrategyBuilder builder = ClientTlsStrategyBuilder.create()
                 .setSslContext(sslContext)
                 .setHostnameVerifier(NoopHostnameVerifier.INSTANCE);
+        String providerName = sslContext.getProvider().getName();
+        if ("SunJSSE".equals(providerName) || "Conscrypt".equals(providerName)) {
+            builder.setCiphers(org.apache.jmeter.protocol.http.sampler.hc.LazyLayeredConnectionSocketFactoryHC5
+                    .filteredCiphers(sslContext.getDefaultSSLParameters().getCipherSuites()));
+        }
         // Match the HTTP/1.1 sampler: test targets need not have matching certificates.
         builder.setHostnameVerificationPolicy(HostnameVerificationPolicy.CLIENT);
         return builder.buildAsync();
@@ -1697,15 +1629,35 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         return headerBuf.toString();
     }
 
+    private static String formatStatusCode(int code) {
+        return switch (code) {
+            case 200 -> "200";
+            case 201 -> "201";
+            case 204 -> "204";
+            case 301 -> "301";
+            case 302 -> "302";
+            case 304 -> "304";
+            case 400 -> "400";
+            case 401 -> "401";
+            case 403 -> "403";
+            case 404 -> "404";
+            case 500 -> "500";
+            case 502 -> "502";
+            case 503 -> "503";
+            default -> Integer.toString(code);
+        };
+    }
+
     private static void appendResponseStatusLine(StringBuilder headerBuf, HttpResponse response) {
-        StatusLine statusLine = new StatusLine(response);
-        ProtocolVersion protocolVersion = statusLine.getProtocolVersion();
+        ProtocolVersion protocolVersion = response.getVersion();
+        if (protocolVersion == null) {
+            protocolVersion = HttpVersion.HTTP_1_1;
+        }
         headerBuf.append(formatProtocolVersion(protocolVersion))
                 .append(' ')
-                .append(statusLine.getStatusCode());
-        String reasonPhrase = statusLine.getReasonPhrase();
-        if ((protocolVersion == null || protocolVersion.getMajor() < 2)
-                && StringUtilities.isNotEmpty(reasonPhrase)) {
+                .append(response.getCode());
+        String reasonPhrase = response.getReasonPhrase();
+        if (protocolVersion.getMajor() < 2 && StringUtilities.isNotEmpty(reasonPhrase)) {
             headerBuf.append(' ').append(reasonPhrase);
         }
         headerBuf.append('\n');
@@ -1765,6 +1717,9 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
     @Override
     protected void threadFinished() {
+        lastOwnerClients = null;
+        lastClientKey = null;
+        lastClientState = null;
         if (kerberosClient != null) {
             kerberosClient.threadFinished();
         }
@@ -1901,8 +1856,18 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         }
     }
 
-    /** A shared client serves users with the same client key and reactor socket settings. */
-    private record SharedClientKey(HttpClientKey clientKey, Timeout soTimeout, boolean soKeepAlive) {
+    /** A shared client serves users with the same proxy and reactor socket settings, across origins. */
+    private record SharedClientKey(boolean hasProxy, String proxyScheme, String proxyHost, int proxyPort,
+            Timeout soTimeout, boolean soKeepAlive) {
+    }
+
+    private static final class OwnerClients extends HashMap<HttpClientKey, HttpClientState> {
+        private static final long serialVersionUID = 1L;
+        private volatile boolean multiOrigin;
+
+        private OwnerClients() {
+            super(5);
+        }
     }
 
     private static final class HttpClientState {

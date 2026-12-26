@@ -27,6 +27,7 @@ import java.io.UnsupportedEncodingException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.MalformedURLException;
+import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -322,6 +323,16 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
     private record ResolvedAuthManager(List<AuthManagerCredential> credentials) {
     }
 
+    private static final ResolvedAuthManager EMPTY_RESOLVED_AUTH = new ResolvedAuthManager(List.of());
+
+    private RequestConfig cachedRequestConfig;
+    private int cachedAvailabilityTimeout = Integer.MIN_VALUE;
+    private int cachedResponseTimeout = Integer.MIN_VALUE;
+    private int cachedConnectTimeout = Integer.MIN_VALUE;
+    private boolean cachedSse;
+    private boolean cachedAutoRedirects;
+    private boolean cachedKerberos;
+
     /**
      * Resolve on the sampling thread, before async authentication runs on an I/O thread without
      * JMeter variables. Keep the snapshot on the request context, not the cached client, so later
@@ -329,6 +340,10 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
      * to an earlier sample's AuthManager.
      */
     static void resolveAuthManagerForAsyncRequest(HttpContext context, AuthManager authManager) {
+        if (authManager == null) {
+            context.setAttribute(CONTEXT_ATTRIBUTE_RESOLVED_AUTH, EMPTY_RESOLVED_AUTH);
+            return;
+        }
         context.setAttribute(CONTEXT_ATTRIBUTE_RESOLVED_AUTH,
                 new ResolvedAuthManager(List.copyOf(createAuthManagerCredentials(authManager))));
     }
@@ -765,7 +780,11 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
         Map<HttpClientKey, HttpClientState> clients = currentClientCache();
         org.apache.jmeter.protocol.sse.SseSessions.current().registerTransportCleanup(
                 clients, () -> closeConnections(clients));
-        return () -> HTTPCLIENTS_CACHE_PER_THREAD_AND_HTTPCLIENTKEY.set(clients);
+        Runnable borrowDirect = DirectHttp11Client.borrowUserPoolForSse();
+        return () -> {
+            HTTPCLIENTS_CACHE_PER_THREAD_AND_HTTPCLIENTKEY.set(clients);
+            borrowDirect.run();
+        };
     }
 
     private static final class HttpClientState {
@@ -827,6 +846,16 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
     }
 
     private volatile HttpUriRequest currentRequest; // Accessed from multiple threads
+    private volatile Socket activeDirectSocket; // Accessed from multiple threads
+    private volatile boolean directInterrupted;
+
+    void setActiveDirectSocket(Socket socket) {
+        activeDirectSocket = socket;
+    }
+
+    boolean isDirectInterrupted() {
+        return directInterrupted;
+    }
 
     protected HTTPHC5Impl(HTTPSamplerBase testElement) {
         super(testElement);
@@ -859,6 +888,13 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
         if (log.isDebugEnabled()) {
             log.debug("Start : sample {} method {} followingRedirect {} depth {}",
                     url, method, areFollowingRedirect, frameDepth);
+        }
+        if (DirectHttp11Client.isEligible(testElement, url, method, areFollowingRedirect)) {
+            directInterrupted = false;
+            return DirectHttp11Client.sample(
+                    this, testElement, url, method, areFollowingRedirect, frameDepth,
+                    DISABLE_DEFAULT_UA, IDLE_TIMEOUT, VALIDITY_AFTER_INACTIVITY_TIMEOUT,
+                    TIME_TO_LIVE, RETRY_COUNT, REQUEST_SENT_RETRY_ENABLED);
         }
         JMeterVariables jMeterVariables = JMeterContextService.getContext().getVariables();
 
@@ -1460,7 +1496,7 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
             }
             Registry<ConnectionSocketFactory> registry = RegistryBuilder.<ConnectionSocketFactory> create().
                     register("https", (key.clientIdentity == null ? new LazyLayeredConnectionSocketFactoryHC5()
-                            : new LazyLayeredConnectionSocketFactoryHC5(key.clientIdentity.createContext()))).
+                            : new LazyLayeredConnectionSocketFactoryHC5(key.clientIdentity.createSocketContext()))).
                     register("http", CONNECTION_SOCKET_FACTORY).
                     build();
 
@@ -1646,15 +1682,39 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
             Map<HttpClientKey, ? extends HttpClientState> mapHttpClientPerHttpClientKey) {
         if (resetStateOnThreadGroupIteration.get()) {
             closeCurrentConnections(mapHttpClientPerHttpClientKey);
+            DirectHttp11Client.closeCurrentUserConnections();
             clientContext.setUserToken(null);
             clientContext.getAuthExchanges().clear();
             if (clientState != null) {
                 clientState.setProxyAuthExchange(null);
             }
-            jMeterVariables.remove(JMETER_VARIABLE_USER_TOKEN);
+            if (jMeterVariables != null) {
+                jMeterVariables.remove(JMETER_VARIABLE_USER_TOKEN);
+            }
             ((JsseSSLManager) SSLManager.getInstance()).resetContext();
             resetStateOnThreadGroupIteration.set(false);
         }
+    }
+
+    static void resetCurrentUserStateIfNeeded(JMeterVariables jMeterVariables) {
+        if (!resetStateOnThreadGroupIteration.get()) {
+            return;
+        }
+        JMeterThread owner = JMeterContextService.getContext().getThread();
+        Map<HttpClientKey, HttpClientState> clients = owner != null
+                ? HTTPCLIENTS_CACHE_PER_USER.get(owner)
+                : HTTPCLIENTS_CACHE_PER_THREAD_AND_HTTPCLIENTKEY.get();
+        if (clients != null) {
+            synchronized (clients) {
+                closeCurrentConnections(clients);
+            }
+        }
+        DirectHttp11Client.closeCurrentUserConnections();
+        if (jMeterVariables != null) {
+            jMeterVariables.remove(JMETER_VARIABLE_USER_TOKEN);
+        }
+        ((JsseSSLManager) SSLManager.getInstance()).resetContext();
+        resetStateOnThreadGroupIteration.set(false);
     }
 
     /**
@@ -1664,6 +1724,7 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
             Map<HttpClientKey, ? extends HttpClientState> mapHttpClientPerHttpClientKey) {
         for (HttpClientState clientState :
                 mapHttpClientPerHttpClientKey.values()) {
+            clientState.setProxyAuthExchange(null);
             PoolingHttpClientConnectionManager poolingHttpClientConnectionManager = clientState.getConnectionManager();
             poolingHttpClientConnectionManager.closeExpired();
             poolingHttpClientConnectionManager.closeIdle(TimeValue.ofMicroseconds(1L));
@@ -1687,49 +1748,70 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
      * @throws IOException if hostname/ip to use could not be figured out
      */
     protected void setupRequest(URL url, HttpUriRequestBase httpRequest, HTTPSampleResult res)
-        throws IOException {
-        RequestConfig.Builder rCB = RequestConfig.custom();
+            throws IOException {
+        setupRequest(url, httpRequest, res, true);
+    }
+
+    protected void setupRequest(URL url, HttpUriRequestBase httpRequest, HTTPSampleResult res,
+            boolean addConnectionHeader) throws IOException {
         int availabilityTimeout = testElement.getConnectionAvailabilityTimeout();
-        if (availabilityTimeout >= 0) {
-            // The classic pool waits with Future.get(timeout), where zero means no wait.
-            // Translate the UI's unlimited value to an effectively unbounded, cancellable wait.
-            rCB.setConnectionRequestTimeout(Timeout.ofMilliseconds(
-                    availabilityTimeout == 0 ? Long.MAX_VALUE : availabilityTimeout));
-        }
         int rto = getResponseTimeout();
-        if (rto > 0){
-            rCB.setResponseTimeout(Timeout.ofMilliseconds(rto));
-        }
-
         int cto = getConnectTimeout();
-        if (cto > 0){
-            rCB.setConnectTimeout(Timeout.ofMilliseconds(cto));
-        }
-
-        if (testElement instanceof HTTPSamplerProxy proxy && proxy.isSseEnabled()) {
-            // Cancelling an SSE request must reset its stream without closing a shared H2 connection.
-            rCB.setHardCancellationEnabled(false);
-        }
-        rCB.setRedirectsEnabled(getAutoRedirects());
-        rCB.setMaxRedirects(HTTPSamplerBase.MAX_REDIRECTS);
+        boolean sse = testElement instanceof HTTPSamplerProxy proxy && proxy.isSseEnabled();
+        boolean autoRedirects = getAutoRedirects();
         AuthManager manager = getAuthManager();
         Authorization authorization = manager == null ? null : manager.getAuthForURL(url);
-        rCB.setTargetPreferredAuthSchemes(authorization != null && authorization.getMechanism() == Mechanism.KERBEROS
-                ? List.of(StandardAuthScheme.SPNEGO, StandardAuthScheme.KERBEROS) : authSchemePriority());
-        rCB.setProxyPreferredAuthSchemes(authSchemePriority());
-        httpRequest.setConfig(rCB.build());
+        boolean kerberos = authorization != null && authorization.getMechanism() == Mechanism.KERBEROS;
+        RequestConfig config = cachedRequestConfig;
+        if (config == null || availabilityTimeout != cachedAvailabilityTimeout || rto != cachedResponseTimeout
+                || cto != cachedConnectTimeout || sse != cachedSse || autoRedirects != cachedAutoRedirects
+                || kerberos != cachedKerberos) {
+            RequestConfig.Builder rCB = RequestConfig.custom();
+            if (availabilityTimeout >= 0) {
+                // The classic pool waits with Future.get(timeout), where zero means no wait.
+                // Translate the UI's unlimited value to an effectively unbounded, cancellable wait.
+                rCB.setConnectionRequestTimeout(Timeout.ofMilliseconds(
+                        availabilityTimeout == 0 ? Long.MAX_VALUE : availabilityTimeout));
+            }
+            if (rto > 0) {
+                rCB.setResponseTimeout(Timeout.ofMilliseconds(rto));
+            }
+            if (cto > 0) {
+                rCB.setConnectTimeout(Timeout.ofMilliseconds(cto));
+            }
+            if (sse) {
+                // Cancelling an SSE request must reset its stream without closing a shared H2 connection.
+                rCB.setHardCancellationEnabled(false);
+            }
+            rCB.setRedirectsEnabled(autoRedirects);
+            rCB.setMaxRedirects(HTTPSamplerBase.MAX_REDIRECTS);
+            rCB.setTargetPreferredAuthSchemes(kerberos
+                    ? List.of(StandardAuthScheme.SPNEGO, StandardAuthScheme.KERBEROS) : authSchemePriority());
+            rCB.setProxyPreferredAuthSchemes(authSchemePriority());
+            config = rCB.build();
+            cachedRequestConfig = config;
+            cachedAvailabilityTimeout = availabilityTimeout;
+            cachedResponseTimeout = rto;
+            cachedConnectTimeout = cto;
+            cachedSse = sse;
+            cachedAutoRedirects = autoRedirects;
+            cachedKerberos = kerberos;
+        }
+        httpRequest.setConfig(config);
         // a well-behaved browser is supposed to send 'Connection: close'
         // with the last request to an HTTP server. Instead, most browsers
         // leave it to the server to close the connection after their
         // timeout period. Leave it to the JMeter user to decide.
-        if (getUseKeepAlive()) {
-            httpRequest.setHeader(HTTPConstants.HEADER_CONNECTION, HTTPConstants.KEEP_ALIVE);
-        } else {
-            httpRequest.setHeader(HTTPConstants.HEADER_CONNECTION, HTTPConstants.CONNECTION_CLOSE);
+        if (addConnectionHeader) {
+            if (getUseKeepAlive()) {
+                httpRequest.setHeader(HTTPConstants.HEADER_CONNECTION, HTTPConstants.KEEP_ALIVE);
+            } else {
+                httpRequest.setHeader(HTTPConstants.HEADER_CONNECTION, HTTPConstants.CONNECTION_CLOSE);
+            }
         }
 
         setConnectionHeaders(httpRequest, url, getHeaderManager(), getCacheManager());
-        if (testElement instanceof HTTPSamplerProxy proxy && proxy.isSseEnabled()) {
+        if (sse) {
             if (!httpRequest.containsHeader("Accept")) {
                 httpRequest.setHeader("Accept", "text/event-stream");
             }
@@ -1917,6 +1999,9 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
      * @return the headers as a string
      */
     private static String getOnlyCookieFromHeaders(HttpRequest method) {
+        if (method == null || !method.containsHeader(HTTPConstants.HEADER_COOKIE)) {
+            return "";
+        }
         String cookieHeader= getFromHeadersMatchingPredicate(method, ONLY_COOKIE).trim();
         if(!cookieHeader.isEmpty()) {
             return cookieHeader.substring(HTTPConstants.HEADER_COOKIE_IN_REQUEST.length()).trim();
@@ -2325,6 +2410,7 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
         log.debug("Thread Finished");
         if (JMeterContextService.getContext().getThread() == null) {
             closeThreadLocalConnections();
+            DirectHttp11Client.closeThreadLocalConnections();
         }
         // Engine-owned pools close after all workers and thread listeners finish.
     }
@@ -2333,6 +2419,7 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
     protected void streamFinished() {
         // SSE borrowed the owner's pool. Only user/thread cleanup may close it.
         HTTPCLIENTS_CACHE_PER_THREAD_AND_HTTPCLIENTKEY.remove();
+        DirectHttp11Client.clearBorrowedThreadLocalPool();
     }
 
     private static void closeThreadLocalConnections() {
@@ -2365,6 +2452,13 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
 
     @Override
     public boolean interrupt() {
+        Socket directSocket = activeDirectSocket;
+        if (directSocket != null) {
+            directInterrupted = true;
+            activeDirectSocket = null;
+            JOrphanUtils.closeQuietly(directSocket);
+            return true;
+        }
         HttpUriRequest request = currentRequest;
         if (request != null) {
             currentRequest = null; // don't try twice

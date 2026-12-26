@@ -341,6 +341,9 @@ final class HTTPJavaHttp3Impl extends HTTPHCAbstractImpl {
     }
 
     private static boolean hasHttp3Alternative(URL url) {
+        if (ALT_SVC_PER_USER.isEmpty()) {
+            return false;
+        }
         // Most users never see an advertisement: answer without creating their maps.
         ConcurrentMap<String, Long> known = ALT_SVC_PER_USER.get(getJMeterThreadCacheKey());
         if (known == null || known.isEmpty()) {

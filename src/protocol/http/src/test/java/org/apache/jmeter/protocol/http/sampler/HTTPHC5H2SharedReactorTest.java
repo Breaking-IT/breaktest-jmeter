@@ -67,6 +67,11 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 @ResourceLock(HTTPHC5H2Impl.SHARED_REACTOR)
 class HTTPHC5H2SharedReactorTest extends JMeterTestCase {
 
+    // Distinct timeout so parallel test classes sharing the default timeout do not affect counts.
+    private static final int TEST_TIMEOUT_MS = 5321;
+    private static final org.apache.hc.core5.util.Timeout TEST_TIMEOUT =
+            org.apache.hc.core5.util.Timeout.ofMilliseconds(TEST_TIMEOUT_MS);
+
     @AfterEach
     void restoreProperty() {
         JMeterUtils.getJMeterProperties().remove(HTTPHC5H2Impl.SHARED_REACTOR);
@@ -78,12 +83,12 @@ class HTTPHC5H2SharedReactorTest extends JMeterTestCase {
         JMeterUtils.setProperty(HTTPHC5H2Impl.SHARED_REACTOR, "true");
         JMeterUtils.setProperty(SharedAsyncClients.IDLE_CLOSE_MS, "0");
         Peers peers = runTwoUsers(port -> assertEquals(1,
-                HTTPHC5H2Impl.sharedClientCount(port), "users with the same client settings share one client"));
+                HTTPHC5H2Impl.sharedClientCount(TEST_TIMEOUT), "users with the same client settings share one client"));
 
         assertEquals(1, peers.get("/user-a").size(), "a user keeps reusing its own HTTP/2 connection");
         assertEquals(1, peers.get("/user-b").size(), "a user keeps reusing its own HTTP/2 connection");
         assertNotEquals(peers.get("/user-a"), peers.get("/user-b"), "users must not share a connection");
-        assertEquals(0, HTTPHC5H2Impl.sharedClientCount(peers.port),
+        assertEquals(0, HTTPHC5H2Impl.sharedClientCount(TEST_TIMEOUT),
                 "the shared client closes when its last user finishes");
     }
 
@@ -91,22 +96,22 @@ class HTTPHC5H2SharedReactorTest extends JMeterTestCase {
     void idleSharedClientOutlivesItsLastUserForTheGracePeriod() throws Exception {
         JMeterUtils.setProperty(HTTPHC5H2Impl.SHARED_REACTOR, "true");
         JMeterUtils.setProperty(SharedAsyncClients.IDLE_CLOSE_MS, "1500");
-        int port = runTwoUsers(ignored -> { }).port;
+        runTwoUsers(ignored -> { });
 
-        assertEquals(1, HTTPHC5H2Impl.sharedClientCount(port),
+        assertEquals(1, HTTPHC5H2Impl.sharedClientCount(TEST_TIMEOUT),
                 "a client briefly without users stays open for the next arrival");
         long deadline = System.currentTimeMillis() + 10_000;
-        while (HTTPHC5H2Impl.sharedClientCount(port) > 0 && System.currentTimeMillis() < deadline) {
+        while (HTTPHC5H2Impl.sharedClientCount(TEST_TIMEOUT) > 0 && System.currentTimeMillis() < deadline) {
             Thread.sleep(50);
         }
-        assertEquals(0, HTTPHC5H2Impl.sharedClientCount(port), "the idle client closes after the grace period");
+        assertEquals(0, HTTPHC5H2Impl.sharedClientCount(TEST_TIMEOUT), "the idle client closes after the grace period");
     }
 
     @Test
     void disabledSharingKeepsAClientPerUser() throws Exception {
         JMeterUtils.setProperty(HTTPHC5H2Impl.SHARED_REACTOR, "false");
         Peers peers = runTwoUsers(port -> assertEquals(0,
-                HTTPHC5H2Impl.sharedClientCount(port), "no shared client when sharing is disabled"));
+                HTTPHC5H2Impl.sharedClientCount(TEST_TIMEOUT), "no shared client when sharing is disabled"));
 
         assertNotEquals(peers.get("/user-a"), peers.get("/user-b"), "users must not share a connection");
     }
@@ -150,7 +155,7 @@ class HTTPHC5H2SharedReactorTest extends JMeterTestCase {
         sampler.setPath(path);
         sampler.setMethod("GET");
         sampler.setHttpProtocol(HTTPSamplerBase.HTTP_PROTOCOL_HTTP_2);
-        sampler.setResponseTimeout("5000");
+        sampler.setResponseTimeout(String.valueOf(TEST_TIMEOUT_MS));
         try {
             for (int i = 0; i < 2; i++) {
                 HTTPSampleResult result = (HTTPSampleResult) sampler.sample();

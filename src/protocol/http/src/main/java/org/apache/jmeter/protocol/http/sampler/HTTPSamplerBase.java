@@ -274,11 +274,21 @@ public abstract class HTTPSamplerBase extends AbstractSampler
             JMeterUtils.getPropDefault("httpsampler.max_preallocate_size", 16 * 1024 * 1024); // $NON-NLS-1$
 
     private static final int READ_BUFFER_SIZE = 8192;
-    private static final ThreadLocal<byte[]> READ_BUFFER =
-            ThreadLocal.withInitial(() -> new byte[READ_BUFFER_SIZE]);
+    private static final java.util.concurrent.ArrayBlockingQueue<byte[]> READ_BUFFER_POOL =
+            new java.util.concurrent.ArrayBlockingQueue<>(
+                    Math.max(32, Runtime.getRuntime().availableProcessors() * 4));
+
+    private static byte[] borrowReadBuffer() {
+        byte[] buffer = READ_BUFFER_POOL.poll();
+        return buffer != null ? buffer : new byte[READ_BUFFER_SIZE];
+    }
+
+    private static void releaseReadBuffer(byte[] buffer) {
+        READ_BUFFER_POOL.offer(buffer);
+    }
 
     // Parallel branches run on short-lived threads. Keep a bounded set of idle buffers
-    // per visitor. A busy pool never blocks a request or limits configured parallelism.
+    // per visitor so buffers are never shared across visitors.
     private static final Map<JMeterThread, ReadBuffers> USER_BUFFERS = new ConcurrentHashMap<>();
 
     private static final class ReadBuffers {
@@ -1435,7 +1445,8 @@ public abstract class HTTPSamplerBase extends AbstractSampler
         set(getSchema().getCacheManager(), value);
     }
     public ClientCertificateConfig getClientCertificateConfig() {
-        return (ClientCertificateConfig) getProperty("HTTPSampler.client_certificate").getObjectValue();
+        JMeterProperty prop = getPropertyOrNull("HTTPSampler.client_certificate");
+        return prop == null ? null : (ClientCertificateConfig) prop.getObjectValue();
     }
 
     private void setKeystoreConfigProperty(KeystoreConfig value) {
@@ -2877,6 +2888,14 @@ public abstract class HTTPSamplerBase extends AbstractSampler
      * afterwards when nothing else requires it. Explicit checksum modes are left intact so
      * assertions can still check the requested digest.
      */
+    ResponseProcessingMode effectiveResponseProcessingMode() {
+        return effectiveResponseProcessingMode(getResponseProcessingMode(), isImageParser());
+    }
+
+    static int maxBytesToStorePerRequest() {
+        return MAX_BYTES_TO_STORE_PER_REQUEST;
+    }
+
     private static ResponseProcessingMode effectiveResponseProcessingMode(ResponseProcessingMode configured,
             boolean parsesEmbeddedResources) {
         if (isBodyDiscardingMode(configured) && (parsesEmbeddedResources || isBodyRequiredAfterSample())) {
@@ -2949,7 +2968,12 @@ public abstract class HTTPSamplerBase extends AbstractSampler
         // 8kB is the (max) size to have the latency ('the first packet').
         var context = JMeterContextService.getContext();
         if (!context.isParallelWorker() || context.getThread() == null) {
-            readResponse(sampleResult, in, length, contentEncoding, responseProcessingMode, READ_BUFFER.get());
+            byte[] buffer = borrowReadBuffer();
+            try {
+                readResponse(sampleResult, in, length, contentEncoding, responseProcessingMode, buffer);
+            } finally {
+                releaseReadBuffer(buffer);
+            }
             return;
         }
         ReadBuffers buffers = USER_BUFFERS.computeIfAbsent(context.getThread(), HTTPSamplerBase::createReadBuffers);

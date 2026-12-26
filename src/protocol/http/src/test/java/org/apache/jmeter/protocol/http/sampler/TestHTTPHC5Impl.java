@@ -109,6 +109,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -355,8 +356,8 @@ public class TestHTTPHC5Impl {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {0, 2, 6})
-    void parallelRequestsRespectDefaultsLimitIndependentlyPerUser(int configuredLimit) throws Exception {
+    @CsvSource({"0,true", "2,true", "6,true", "0,false", "2,false", "6,false"})
+    void parallelRequestsRespectDefaultsLimitIndependentlyPerUser(int configuredLimit, boolean embedded) throws Exception {
         int limit = configuredLimit > 0 ? configuredLimit : 6;
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var handlers = Executors.newCachedThreadPool();
@@ -392,8 +393,10 @@ public class TestHTTPHC5Impl {
         });
         server.start();
         try {
-            var first = users.submit(() -> runLimitedParallelUser(server.getAddress().getPort(), "first", configuredLimit, 0, limit + 2));
-            var second = users.submit(() -> runLimitedParallelUser(server.getAddress().getPort(), "second", configuredLimit, 0, limit + 2));
+            var first = users.submit(() -> runLimitedParallelUser(
+                    server.getAddress().getPort(), "first", configuredLimit, 0, limit + 2, embedded));
+            var second = users.submit(() -> runLimitedParallelUser(
+                    server.getAddress().getPort(), "second", configuredLimit, 0, limit + 2, embedded));
             assertTrue(firstWave.await(5, TimeUnit.SECONDS), "Both users must get their full connection allowance independently");
             assertFalse(excessRequest.await(200, TimeUnit.MILLISECONDS), "Remaining requests must wait in the pool");
             assertEquals(limit, arrivals.get("first").get());
@@ -453,8 +456,9 @@ public class TestHTTPHC5Impl {
         assertEquals(RequestConfig.DEFAULT.getConnectionRequestTimeout(), request.getConfig().getConnectionRequestTimeout());
     }
 
-    @Test
-    void connectionAvailabilityTimeoutFailsQueuedRequestWithoutConnecting() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void connectionAvailabilityTimeoutFailsQueuedRequestWithoutConnecting(boolean embedded) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var handlers = Executors.newCachedThreadPool();
         var users = Executors.newSingleThreadExecutor();
@@ -478,7 +482,8 @@ public class TestHTTPHC5Impl {
         });
         server.start();
         try {
-            var future = users.submit(() -> runLimitedParallelUser(server.getAddress().getPort(), "user", 1, 100, 2));
+            var future = users.submit(() -> runLimitedParallelUser(
+                    server.getAddress().getPort(), "user", 1, 100, 2, embedded));
             assertTrue(arrived.await(5, TimeUnit.SECONDS));
             var results = future.get(10, TimeUnit.SECONDS);
             assertEquals(2, results.size());
@@ -497,7 +502,7 @@ public class TestHTTPHC5Impl {
     }
 
     private static Queue<SampleResult> runLimitedParallelUser(
-            int port, String user, int limit, int timeout, int count) {
+            int port, String user, int limit, int timeout, int count, boolean embedded) {
         LoopController loop = new LoopController();
         loop.setLoops(1);
         loop.setContinueForever(false);
@@ -509,7 +514,7 @@ public class TestHTTPHC5Impl {
         defaults.set(HTTPSamplerBaseSchema.INSTANCE.getMaxConnectionsPerHost(), limit);
         defaults.set(HTTPSamplerBaseSchema.INSTANCE.getConnectionAvailabilityTimeout(), timeout);
         // Embedded-download concurrency must not raise the configured or default cap.
-        defaults.set(HTTPSamplerBaseSchema.INSTANCE.getConcurrentDownload(), true);
+        defaults.set(HTTPSamplerBaseSchema.INSTANCE.getConcurrentDownload(), embedded);
         defaults.set(HTTPSamplerBaseSchema.INSTANCE.getConcurrentDownloadPoolSize(), "12");
         flow.add(defaults);
         SuccessfulSamples listener = new SuccessfulSamples();

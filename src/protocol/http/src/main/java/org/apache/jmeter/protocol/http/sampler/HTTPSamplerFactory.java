@@ -18,8 +18,15 @@
 package org.apache.jmeter.protocol.http.sampler;
 
 import java.net.URL;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.jmeter.protocol.http.util.HTTPConstants;
+import org.apache.jmeter.threads.JMeterContextService;
+import org.apache.jmeter.threads.JMeterThread;
 import org.apache.jmeter.util.JMeterUtils;
 import org.apache.jorphan.util.StringUtilities;
 
@@ -92,6 +99,134 @@ public final class HTTPSamplerFactory {
     static final String CLEARTEXT_HTTP11_IMPL = "httpsampler.cleartext.http11_impl"; //$NON-NLS-1$
 
     /**
+     * JMeter property, default true: once TLS negotiation (ALPN) with a host has settled on
+     * HTTP/1.1 without advertising an {@code Alt-Svc} upgrade, virtual users that first reach
+     * that host afterwards use the blocking HTTP/1.1 implementation ({@link HTTPHC5Impl}) for
+     * requests that leave the HTTP version to negotiation.
+     *
+     * <p>Each virtual user decides once at its first request to each origin so an already
+     * connected user never opens a second connection, and {@link HTTPHC5Impl} keeps its
+     * connections per {@link JMeterThread} so parallel branches of one user share connections
+     * while new users never reuse a previous user's connections or TLS sessions.
+     */
+    static final String TLS_HTTP11_IMPL = "httpsampler.tls.http11_impl_after_alpn"; //$NON-NLS-1$
+
+    private static final boolean DEFAULT_TLS_HTTP11_IMPL =
+            JMeterUtils.getPropDefault(TLS_HTTP11_IMPL, true);
+    private static volatile Boolean tlsHttp11ImplOverride;
+
+    private static final int MAX_TRACKED_TLS_ORIGINS = 4096;
+    private static final long TLS_PROBE_WAIT_MS =
+            JMeterUtils.getPropDefault("httpsampler.tls.alpn_probe_wait_ms", 0L);
+
+    private static final ConcurrentMap<JMeterThread, UserOriginChoices> USER_HTTP11_ORIGINS =
+            new ConcurrentHashMap<>();
+
+    /**
+     * Maps {@code host[:port]} to {@link Boolean#TRUE} when TLS ALPN settled on HTTP/1.1 without
+     * an {@code Alt-Svc} header, or {@link Boolean#FALSE} when HTTP/2 or {@code Alt-Svc} was seen
+     * (preventing repeated header inspection on subsequent requests to that origin).
+     */
+    private static final ConcurrentMap<String, Boolean> TLS_HTTP11_ORIGINS = new ConcurrentHashMap<>();
+    private static final ConcurrentMap<String, TlsProbe> IN_FLIGHT_TLS_PROBES =
+            new ConcurrentHashMap<>();
+    private static volatile long tlsOriginsTestStart = Long.MIN_VALUE;
+
+    static final class TlsProbe {
+        final CompletableFuture<Boolean> future = new CompletableFuture<>();
+        final String originKey;
+        final JMeterThread ownerUser;
+        final Thread ownerThread;
+
+        TlsProbe(String originKey, JMeterThread ownerUser, Thread ownerThread) {
+            this.originKey = originKey;
+            this.ownerUser = ownerUser;
+            this.ownerThread = ownerThread;
+        }
+
+        boolean isOwnedBy(JMeterThread user, Thread thread) {
+            return thread == ownerThread || (user != null && user == ownerUser);
+        }
+    }
+
+    private static final class UserOriginChoices {
+        private volatile String firstOrigin;
+        private volatile boolean firstChoice;
+        private volatile ConcurrentHashMap<String, Boolean> extra;
+
+        Boolean getExisting(String originKey) {
+            String first = firstOrigin;
+            if (originKey.equals(first)) {
+                return firstChoice;
+            }
+            ConcurrentHashMap<String, Boolean> map = extra;
+            return map != null ? map.get(originKey) : null;
+        }
+
+        boolean getOrDecide(String originKey, ConcurrentMap<String, Boolean> knownOrigins) {
+            String first = firstOrigin;
+            if (originKey.equals(first)) {
+                return firstChoice;
+            }
+            if (first == null) {
+                synchronized (this) {
+                    if (firstOrigin == null) {
+                        boolean choice = Boolean.TRUE.equals(knownOrigins.get(originKey));
+                        firstChoice = choice;
+                        firstOrigin = originKey;
+                        return choice;
+                    }
+                    if (originKey.equals(firstOrigin)) {
+                        return firstChoice;
+                    }
+                }
+            }
+            ConcurrentHashMap<String, Boolean> map = extra;
+            if (map == null) {
+                synchronized (this) {
+                    map = extra;
+                    if (map == null) {
+                        map = new ConcurrentHashMap<>(4);
+                        extra = map;
+                    }
+                }
+            }
+            Boolean existing = map.get(originKey);
+            if (existing != null) {
+                return existing;
+            }
+            return map.computeIfAbsent(originKey, host -> Boolean.TRUE.equals(knownOrigins.get(host)));
+        }
+    }
+
+    static String tlsOriginKey(URL url) {
+        String host = url.getHost();
+        if (host == null || host.isEmpty()) {
+            return null;
+        }
+        int port = url.getPort();
+        if (port <= 0) {
+            port = url.getDefaultPort();
+        }
+        return host.toLowerCase(Locale.ROOT) + ":" + port;
+    }
+
+    private static ConcurrentMap<String, Boolean> tlsHttp11Origins() {
+        long testStart = JMeterContextService.getTestStartTime();
+        if (testStart != tlsOriginsTestStart) {
+            synchronized (TLS_HTTP11_ORIGINS) {
+                if (testStart != tlsOriginsTestStart) {
+                    // A server may have gained HTTP/2 or HTTP/3 since the previous run.
+                    TLS_HTTP11_ORIGINS.clear();
+                    IN_FLIGHT_TLS_PROBES.clear();
+                    tlsOriginsTestStart = testStart;
+                }
+            }
+        }
+        return TLS_HTTP11_ORIGINS;
+    }
+
+    /**
      * Whether a request to {@code url} should use {@link HTTPHC5Impl} although the sampler
      * leaves the HTTP version to negotiation. HttpClient5 negotiates HTTP/2 only through TLS
      * ALPN, so a negotiated cleartext request always speaks HTTP/1.1. The classic HTTP/1.1
@@ -105,6 +240,9 @@ public final class HTTPSamplerFactory {
      * @return true when the HTTP/1.1 implementation should send this request
      */
     public static boolean usesHttp11ForCleartext(String impl, HTTPSamplerBase base, URL url) {
+        if (!HTTPConstants.PROTOCOL_HTTP.equalsIgnoreCase(url.getProtocol())) {
+            return false;
+        }
         return usesHttp11ForCleartext(impl, base, url, JMeterUtils.getPropDefault(CLEARTEXT_HTTP11_IMPL, true));
     }
 
@@ -114,9 +252,245 @@ public final class HTTPSamplerFactory {
         if (!enabled || !HTTPConstants.PROTOCOL_HTTP.equalsIgnoreCase(url.getProtocol())) {
             return false;
         }
+        return isNegotiatedHttpClient5(impl, base);
+    }
+
+    private static boolean isNegotiatedHttpClient5(String impl, HTTPSamplerBase base) {
         String protocol = base.getHttpProtocol();
         return (StringUtilities.isBlank(protocol) || HTTPSamplerBase.HTTP_PROTOCOL_NEGOTIATE.equals(protocol))
                 && (StringUtilities.isBlank(impl) || isKnownImplementation(impl));
+    }
+
+    private static boolean isTlsHttp11Enabled() {
+        Boolean override = tlsHttp11ImplOverride;
+        return override != null ? override : DEFAULT_TLS_HTTP11_IMPL;
+    }
+
+    // VisibleForTesting
+    static void setTlsHttp11ImplOverride(Boolean enabled) {
+        tlsHttp11ImplOverride = enabled;
+    }
+
+    private static boolean negotiatesOverTls(String impl, HTTPSamplerBase base, URL url) {
+        return isTlsHttp11Enabled()
+                // HTTPHC5H2Impl omits Connection: close even when use_keepalive is unset; only
+                // route to the HTTP/1.1 client when keep-alive is explicitly enabled.
+                && base.getUseKeepAlive()
+                && HTTPConstants.PROTOCOL_HTTPS.equalsIgnoreCase(url.getProtocol())
+                && isNegotiatedHttpClient5(impl, base);
+    }
+
+    /**
+     * Whether the HTTP/1.1 implementation should send a request to {@code url} although the
+     * sampler leaves the HTTP version to negotiation: always for cleartext (see
+     * {@link #usesHttp11ForCleartext(String, HTTPSamplerBase, URL)}), and for TLS once the host
+     * is known to speak only HTTP/1.1.
+     *
+     * @param impl the configured implementation name
+     * @param base the sampler
+     * @param url  the URL about to be sampled
+     * @return true when the HTTP/1.1 implementation should send this request
+     */
+    public static boolean usesHttp11Impl(String impl, HTTPSamplerBase base, URL url) {
+        return usesHttp11Impl(impl, base, url, false, 0);
+    }
+
+    static boolean usesHttp11Impl(
+            String impl, HTTPSamplerBase base, URL url, boolean areFollowingRedirect, int frameDepth) {
+        if (HTTPConstants.PROTOCOL_HTTP.equalsIgnoreCase(url.getProtocol())) {
+            return usesHttp11ForCleartext(impl, base, url, JMeterUtils.getPropDefault(CLEARTEXT_HTTP11_IMPL, true));
+        }
+        return negotiatesOverTls(impl, base, url)
+                && userStartedOnHttp11(tlsOriginKey(url), base, areFollowingRedirect, frameDepth);
+    }
+
+    /**
+     * Decides once per virtual user and host, at the user's first request to it. A user that
+     * already negotiated a connection keeps using it, so the choice never costs a user a second
+     * connection; users that first reach the host after it is known to speak only HTTP/1.1
+     * start on the HTTP/1.1 implementation.
+     *
+     * <p>By default each arriving user negotiates independently until a response identifies
+     * the protocol. A positive {@code httpsampler.tls.alpn_probe_wait_ms} opts into waiting
+     * for another user's response before sampleStart(), which can delay scheduled arrivals.
+     */
+    private static boolean userStartedOnHttp11(
+            String originKey, HTTPSamplerBase base, boolean areFollowingRedirect, int frameDepth) {
+        if (originKey == null) {
+            return false;
+        }
+        ConcurrentMap<String, Boolean> knownOrigins = tlsHttp11Origins();
+        JMeterThread user = JMeterContextService.getContext().getThread();
+        if (user == null) {
+            if (!knownOrigins.containsKey(originKey) && !areFollowingRedirect && frameDepth == 0) {
+                awaitInFlightProbe(originKey, base, null);
+            }
+            return Boolean.TRUE.equals(knownOrigins.get(originKey));
+        }
+        UserOriginChoices choices = USER_HTTP11_ORIGINS.get(user);
+        if (choices != null) {
+            Boolean existing = choices.getExisting(originKey);
+            if (existing != null) {
+                return existing;
+            }
+        }
+        if (!knownOrigins.containsKey(originKey) && !areFollowingRedirect && frameDepth == 0) {
+            awaitInFlightProbe(originKey, base, user);
+        }
+        if (choices == null) {
+            choices = USER_HTTP11_ORIGINS.computeIfAbsent(user, ignored -> {
+                Runnable cleanup = () -> USER_HTTP11_ORIGINS.remove(user);
+                user.registerThreadCleanup(HTTPSamplerFactory.class, cleanup);
+                // A new user identity starts without connections, so it decides again.
+                user.registerUserCleanup(HTTPSamplerFactory.class, cleanup);
+                return new UserOriginChoices();
+            });
+        }
+        return choices.getOrDecide(originKey, knownOrigins);
+    }
+
+    private static void awaitInFlightProbe(String originKey, HTTPSamplerBase base, JMeterThread user) {
+        if (TLS_PROBE_WAIT_MS <= 0 || IN_FLIGHT_TLS_PROBES.isEmpty()) {
+            return;
+        }
+        TlsProbe probe = IN_FLIGHT_TLS_PROBES.get(originKey);
+        if (probe == null || probe.future.isDone() || probe.isOwnedBy(user, Thread.currentThread())) {
+            return;
+        }
+        long waitMs = TLS_PROBE_WAIT_MS;
+        int connectTimeout = base.getConnectTimeout();
+        if (connectTimeout > 0 && connectTimeout < waitMs) {
+            waitMs = connectTimeout;
+        }
+        try {
+            probe.future.get(waitMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception ignored) {
+            // Probe timed out or failed; proceed immediately on the negotiating client.
+        }
+    }
+
+    /**
+     * Marks the current request as the in-flight ALPN discovery probe for {@code url} if this
+     * origin has not been classified yet. Caller must pass the returned token to
+     * {@link #finishNegotiationProbe(URL, TlsProbe, String, HTTPSamplerBase, HTTPSampleResult)}
+     * in a {@code finally} block.
+     */
+    static TlsProbe beginNegotiationProbe(String impl, HTTPSamplerBase base, URL url) {
+        if (!negotiatesOverTls(impl, base, url)) {
+            return null;
+        }
+        String originKey = tlsOriginKey(url);
+        if (originKey == null || tlsHttp11Origins().containsKey(originKey)) {
+            return null;
+        }
+        TlsProbe created = new TlsProbe(
+                originKey, JMeterContextService.getContext().getThread(), Thread.currentThread());
+        TlsProbe existing = IN_FLIGHT_TLS_PROBES.putIfAbsent(originKey, created);
+        return existing == null ? created : null;
+    }
+
+    /**
+     * Completes an active ALPN discovery probe as soon as the response head arrives (before body
+     * streaming, redirects, or embedded resource downloads).
+     */
+    static void completeEarlyTlsProbe(
+            String impl, HTTPSamplerBase base, URL url, String protocolVersion, boolean hasAltSvc) {
+        if (url == null || protocolVersion == null || protocolVersion.isEmpty()
+                || IN_FLIGHT_TLS_PROBES.isEmpty() || !negotiatesOverTls(impl, base, url)) {
+            return;
+        }
+        String originKey = tlsOriginKey(url);
+        if (originKey == null) {
+            return;
+        }
+        TlsProbe probe = IN_FLIGHT_TLS_PROBES.get(originKey);
+        if (probe == null) {
+            return;
+        }
+        ConcurrentMap<String, Boolean> knownOrigins = tlsHttp11Origins();
+        boolean isHttp11Only = protocolVersion.startsWith("HTTP/1.") && !hasAltSvc; //$NON-NLS-1$
+        if (knownOrigins.size() < MAX_TRACKED_TLS_ORIGINS || knownOrigins.containsKey(originKey)) {
+            knownOrigins.putIfAbsent(originKey, isHttp11Only);
+        }
+        IN_FLIGHT_TLS_PROBES.remove(originKey, probe);
+        probe.future.complete(isHttp11Only);
+    }
+
+    static void finishNegotiationProbe(
+            URL url,
+            TlsProbe probe,
+            String impl,
+            HTTPSamplerBase base,
+            HTTPSampleResult result) {
+        try {
+            if (result != null) {
+                recordNegotiatedProtocol(impl, base, url, result);
+            }
+        } finally {
+            if (probe != null) {
+                IN_FLIGHT_TLS_PROBES.remove(probe.originKey, probe);
+                probe.future.complete(Boolean.TRUE.equals(tlsHttp11Origins().get(probe.originKey)));
+            }
+        }
+    }
+
+    /**
+     * Records what a negotiated TLS request to {@code url} ended up speaking, reading response
+     * headers only once per origin (when the protocol is HTTP/1.x and the origin is not yet known).
+     */
+    static void recordNegotiatedProtocol(String impl, HTTPSamplerBase base, URL url, HTTPSampleResult result) {
+        String protocolVersion = result.getProtocolVersion();
+        if (protocolVersion == null || protocolVersion.isEmpty() || !negotiatesOverTls(impl, base, url)) {
+            return;
+        }
+        String originKey = tlsOriginKey(url);
+        if (originKey == null) {
+            return;
+        }
+        ConcurrentMap<String, Boolean> knownOrigins = tlsHttp11Origins();
+        if (knownOrigins.containsKey(originKey) || knownOrigins.size() >= MAX_TRACKED_TLS_ORIGINS) {
+            return;
+        }
+        if (protocolVersion.startsWith("HTTP/1.")) { //$NON-NLS-1$
+            recordNegotiatedProtocol(impl, base, url, protocolVersion, result.getResponseHeaders());
+        } else {
+            knownOrigins.putIfAbsent(originKey, Boolean.FALSE);
+        }
+    }
+
+    /**
+     * Remembers what a negotiated TLS request to {@code url} ended up speaking, so that later
+     * virtual users reaching an HTTP/1.1-only host can skip the async negotiating client.
+     */
+    static void recordNegotiatedProtocol(String impl, HTTPSamplerBase base, URL url, String protocolVersion,
+            String responseHeaders) {
+        if (protocolVersion == null || protocolVersion.isEmpty() || !negotiatesOverTls(impl, base, url)) {
+            return;
+        }
+        String originKey = tlsOriginKey(url);
+        if (originKey == null) {
+            return;
+        }
+        ConcurrentMap<String, Boolean> knownOrigins = tlsHttp11Origins();
+        if (knownOrigins.size() >= MAX_TRACKED_TLS_ORIGINS && !knownOrigins.containsKey(originKey)) {
+            return;
+        }
+        if (protocolVersion.startsWith("HTTP/1.") //$NON-NLS-1$
+                && (responseHeaders == null
+                        || !responseHeaders.toLowerCase(Locale.ROOT).contains("alt-svc:"))) { //$NON-NLS-1$
+            knownOrigins.putIfAbsent(originKey, Boolean.TRUE);
+        } else {
+            knownOrigins.putIfAbsent(originKey, Boolean.FALSE);
+        }
+    }
+
+    // VisibleForTesting
+    static void forgetNegotiatedProtocols() {
+        TLS_HTTP11_ORIGINS.clear();
+        IN_FLIGHT_TLS_PROBES.clear();
+        USER_HTTP11_ORIGINS.clear();
     }
 
     public static HTTPAbstractImpl getImplementation(String impl, HTTPSamplerBase base){

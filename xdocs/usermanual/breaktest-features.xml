@@ -25,7 +25,7 @@
 <section name="BreakTest Features And Differences">
 <p>
 This is the BreakTest manual. It documents the features and behavioral changes
-that are specific to BreakTest 2026.12.18. For the inherited JMeter-compatible
+that are specific to BreakTest 2026.12.26. For the inherited JMeter-compatible
 test-plan model, use the official Apache JMeter documentation.
 </p>
 
@@ -53,6 +53,14 @@ explicit sampler settings take precedence. Existing configurations are not chang
 The sampler's Browser-compatible multipart option affects only multipart form uploads: multipart
 part headers and their encoding. It does not emulate browser headers or browser execution. Redirect
 handling and multipart body options remain on individual samplers.
+</p>
+
+<h2>HTTP transport settings</h2>
+<p>
+For eligible HTTPS requests BreakTest uses Conscrypt when available.
+Set <code>https.tls_provider=jdk</code> to use the JDK TLS provider.
+Set <code>httpsampler.hc5.direct_http11=false</code> to disable the direct HTTP/1.1 client.
+Parallel workers use the HttpClient 5 pool to enforce per-host connection limits and availability timeouts.
 </p>
 
 <h2>Automatic HTTPS Protocol Selection</h2>

@@ -370,13 +370,18 @@ public abstract class AbstractTestElement implements TestElement, Serializable, 
 
         @Override
         public JMeterProperty get(Object key) {
-            JMeterProperty overlaid = overlay.get(key);
-            return overlaid != null ? overlaid : base.get(key);
+            if (!overlay.isEmpty()) {
+                JMeterProperty overlaid = overlay.get(key);
+                if (overlaid != null) {
+                    return overlaid;
+                }
+            }
+            return base.get(key);
         }
 
         @Override
         public boolean containsKey(Object key) {
-            return overlay.containsKey(key) || base.containsKey(key);
+            return (!overlay.isEmpty() && overlay.containsKey(key)) || base.containsKey(key);
         }
 
         @Override
@@ -1358,6 +1363,9 @@ public abstract class AbstractTestElement implements TestElement, Serializable, 
         }
         SharedPropertyMap view = sharedView();
         if (view != null) {
+            if (view.overlay.isEmpty() && !mayHaveTemporaryProperties()) {
+                return;
+            }
             // Shared base properties are never mutated in place, so only the
             // per-thread overlay needs recovery: merged config properties
             // (temporary) are dropped, the remaining per-thread properties

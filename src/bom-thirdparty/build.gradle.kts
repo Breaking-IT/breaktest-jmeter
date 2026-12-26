@@ -132,6 +132,7 @@ dependencies {
         api("org.bouncycastle:bcpkix-jdk18on:1.87")
         api("org.bouncycastle:bcprov-jdk18on:1.87")
         api("org.brotli:dec:0.1.2")
+        api("org.conscrypt:conscrypt-openjdk-uber:2.10.0")
         api("org.freemarker:freemarker:2.3.35")
         api("org.glassfish.jaxb:txw2:4.0.10")
         api("org.jdom:jdom:1.1.3")
