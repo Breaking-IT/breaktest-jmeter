@@ -425,6 +425,9 @@ class DirectHttp11ClientTest {
             HTTPSampleResult res = (HTTPSampleResult) sampler.sample();
             assertTrue(res.isSuccessful(), res::getResponseMessage);
             assertEquals("/caf%C3%A9", receivedPaths.get(0), "Non-ASCII path must be percent-encoded");
+            assertEquals("/?q=%C3%A9/x",
+                    DirectHttp11Client.asciiRequestTarget(java.net.URI.create("https://h?q=\u00e9/x")),
+                    "Empty path with non-ASCII query containing '/' must preserve '/' in query");
             assertEquals(null, receivedInjectedHeaders.get(0), "CRLF in header value must not inject headers");
             assertTrue(receivedCustomHeaders.get(0).endsWith("?"),
                     "Non-Latin-1 char should be replaced with '?', got: " + receivedCustomHeaders.get(0));
@@ -450,9 +453,13 @@ class DirectHttp11ClientTest {
                                 in.read(new byte[1024]);
                                 String resp = n == 1
                                         ? "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 4\r\n\r\nok"
-                                        : "HTTP/1.1 101 Switching Protocols\r\nConnection: close\r\n\r\n";
+                                        : "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n";
                                 out.write(resp.getBytes(StandardCharsets.US_ASCII));
                                 out.flush();
+                                if (n == 2) {
+                                    // Keep the upgraded socket open until the client closes it; client must not hang.
+                                    in.read();
+                                }
                             } catch (IOException ignored) {
                                 // Cleanup
                             }

@@ -393,8 +393,10 @@ public final class HTTPSamplerFactory {
      * Completes an active ALPN discovery probe as soon as the response head arrives (before body
      * streaming, redirects, or embedded resource downloads).
      */
-    static void completeEarlyTlsProbe(URL url, String protocolVersion, boolean hasAltSvc) {
-        if (url == null || protocolVersion == null || protocolVersion.isEmpty() || IN_FLIGHT_TLS_PROBES.isEmpty()) {
+    static void completeEarlyTlsProbe(
+            String impl, HTTPSamplerBase base, URL url, String protocolVersion, boolean hasAltSvc) {
+        if (url == null || protocolVersion == null || protocolVersion.isEmpty()
+                || IN_FLIGHT_TLS_PROBES.isEmpty() || !negotiatesOverTls(impl, base, url)) {
             return;
         }
         String originKey = tlsOriginKey(url);

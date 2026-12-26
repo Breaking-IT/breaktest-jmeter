@@ -449,7 +449,7 @@ final class DirectHttp11Client {
             }
 
             // Determine whether this connection can be returned to the user's pool.
-            keepConnection = !sse && useKeepAlive && !userRequestedClose
+            keepConnection = !sse && statusCode != 101 && useKeepAlive && !userRequestedClose
                     && parsed.serverKeepAlive && !parsed.closeDelimited;
             if (keepConnection) {
                 conn.updateIdleDeadline(parsed.keepAliveTimeoutSeconds, idleTimeoutMs);
@@ -558,7 +558,7 @@ final class DirectHttp11Client {
         }
     }
 
-    private static String asciiRequestTarget(URI uri) {
+    static String asciiRequestTarget(URI uri) {
         String rawPath = uri.getRawPath();
         String rawQuery = uri.getRawQuery();
         if (isPureAsciiTarget(rawPath) && isPureAsciiTarget(rawQuery)) {
@@ -567,19 +567,14 @@ final class DirectHttp11Client {
             }
             return rawQuery == null ? rawPath : rawPath + "?" + rawQuery;
         }
-        // Non-ASCII characters present: use percent-encoded ASCII form from URI.toASCIIString().
-        String ascii = uri.toASCIIString();
-        int schemeSep = ascii.indexOf("://");
-        int pathStart = schemeSep >= 0 ? ascii.indexOf('/', schemeSep + 3) : ascii.indexOf('/');
-        int frag = ascii.indexOf('#');
-        if (pathStart < 0 || (frag >= 0 && frag < pathStart)) {
-            int queryStart = ascii.indexOf('?');
-            if (queryStart >= 0 && (frag < 0 || queryStart < frag)) {
-                return "/" + (frag >= 0 ? ascii.substring(queryStart, frag) : ascii.substring(queryStart));
-            }
-            return "/";
+        // Non-ASCII characters present: parse the percent-encoded ASCII URI cleanly.
+        URI asciiUri = URI.create(uri.toASCIIString());
+        String path = asciiUri.getRawPath();
+        String query = asciiUri.getRawQuery();
+        if (path == null || path.isEmpty()) {
+            return query == null ? "/" : "/?" + query;
         }
-        return frag >= 0 ? ascii.substring(pathStart, frag) : ascii.substring(pathStart);
+        return query == null ? path : path + "?" + query;
     }
 
     private static boolean isPureAsciiTarget(String s) {
@@ -1091,7 +1086,7 @@ final class DirectHttp11Client {
             String method,
             int statusCode,
             ParsedResponse parsed) throws IOException {
-        if (HTTPConstants.HEAD.equals(method) || statusCode == 204 || statusCode == 304) {
+        if (HTTPConstants.HEAD.equals(method) || statusCode == 101 || statusCode == 204 || statusCode == 304) {
             res.latencyEnd();
             res.setResponseData(EMPTY_BYTES);
             return 0;
@@ -1122,7 +1117,7 @@ final class DirectHttp11Client {
             ResponseProcessingMode mode,
             int maxBytesToStore) throws IOException {
         // HEAD, 204 No Content, 304 Not Modified never carry a message body.
-        if (HTTPConstants.HEAD.equals(method) || statusCode == 204 || statusCode == 304) {
+        if (HTTPConstants.HEAD.equals(method) || statusCode == 101 || statusCode == 204 || statusCode == 304) {
             res.latencyEnd();
             res.setResponseData(EMPTY_BYTES);
             return 0;

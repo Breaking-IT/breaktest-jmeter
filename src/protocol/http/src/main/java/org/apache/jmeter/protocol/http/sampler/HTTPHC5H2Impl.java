@@ -486,7 +486,8 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         res.setResponseCode(formatStatusCode(statusCode));
         res.setProtocolVersion(formatProtocolVersion(protocolVersion));
         HTTPSamplerFactory.completeEarlyTlsProbe(
-                res.getURL(), res.getProtocolVersion(), httpResponse.containsHeader("Alt-Svc"));
+                testElement.getImplementation(), testElement, res.getURL(),
+                res.getProtocolVersion(), httpResponse.containsHeader("Alt-Svc"));
         boolean successful = isSuccessCode(statusCode);
         recordNetworkEndpointsIfNeeded(clientContext, res, successful, clientState);
         res.setSentBytes(HTTPHC5Metrics.estimateSentBytes(request, protocolVersion.getMajor() >= 2

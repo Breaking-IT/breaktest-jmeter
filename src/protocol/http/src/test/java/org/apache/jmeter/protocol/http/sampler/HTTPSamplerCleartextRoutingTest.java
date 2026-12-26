@@ -229,7 +229,7 @@ class HTTPSamplerCleartextRoutingTest {
             assertTrue(elapsedMs < 200, "Probing user must never wait on its own probe, took " + elapsedMs + "ms");
 
             // Early completion resolves the origin before resultProcessing finishes.
-            HTTPSamplerFactory.completeEarlyTlsProbe(HTTPS_URL, "HTTP/1.1", false);
+            HTTPSamplerFactory.completeEarlyTlsProbe(impl, negotiated, HTTPS_URL, "HTTP/1.1", false);
             assertTrue(probe.future.isDone());
             newUser();
             assertTrue(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, withDefaultPort, false, 0));
