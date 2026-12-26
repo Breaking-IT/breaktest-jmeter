@@ -46,6 +46,8 @@ public class LoopController extends GenericController implements Serializable, I
      */
     private transient Integer nbLoops;
 
+    private transient boolean staticInfiniteLoops;
+
     private boolean breakLoop;
 
     @Override
@@ -59,24 +61,35 @@ public class LoopController extends GenericController implements Serializable, I
     }
 
     public void setLoops(int loops) {
+        staticInfiniteLoops = false;
+        nbLoops = null;
         set(getSchema().getLoops(), loops);
     }
 
     public void setLoops(String loopValue) {
+        staticInfiniteLoops = false;
+        nbLoops = null;
         set(getSchema().getLoops(), loopValue);
     }
 
     public int getLoops() {
+        if (staticInfiniteLoops) {
+            return INFINITE_LOOP_COUNT;
+        }
         // Evaluation occurs when nbLoops is not yet evaluated
         // or when nbLoops is equal to special value INFINITE_LOOP_COUNT
-        if (nbLoops==null || // No evaluated yet
-                nbLoops ==0 || // Last iteration led to nbLoops == 0,
+        if (nbLoops == null || // Not evaluated yet
+                nbLoops == 0 || // Last iteration led to nbLoops == 0,
                                          // in this case as resetLoopCount will not be called,
                                          // it leads to no further evaluations if we don't evaluate, see BUG 56276
-                nbLoops ==INFINITE_LOOP_COUNT // Number of iteration is set to infinite
+                nbLoops == INFINITE_LOOP_COUNT // Number of iteration is set to infinite
                 ) {
             try {
                 nbLoops = get(getSchema().getLoops());
+                if (nbLoops == INFINITE_LOOP_COUNT
+                        && !(getPropertyOrNull(LOOPS) instanceof org.apache.jmeter.testelement.property.FunctionProperty)) {
+                    staticInfiniteLoops = true;
+                }
             } catch (NumberFormatException e) {
                 nbLoops = 0;
             }
@@ -120,9 +133,11 @@ public class LoopController extends GenericController implements Serializable, I
      */
     @Override
     public Sampler next() {
-        updateIterationIndex(getName(), getIterationIndexValue(loopCount));
+        int beforeCount = loopCount;
+        String name = getName();
+        updateIterationIndex(name, getIterationIndexValue(beforeCount));
         try {
-            if(endOfLoop()) {
+            if (endOfLoop()) {
                 if (!getContinueForever()) {
                     setDone(true);
                 }
@@ -131,7 +146,9 @@ public class LoopController extends GenericController implements Serializable, I
             }
             return super.next();
         } finally {
-            updateIterationIndex(getName(), getIterationIndexValue(loopCount));
+            if (loopCount != beforeCount) {
+                updateIterationIndex(name, getIterationIndexValue(loopCount));
+            }
         }
     }
 
@@ -144,6 +161,7 @@ public class LoopController extends GenericController implements Serializable, I
     protected void setDone(boolean done) {
         resetBreakLoop();
         nbLoops = null;
+        staticInfiniteLoops = false;
         super.setDone(done);
     }
 
@@ -180,6 +198,7 @@ public class LoopController extends GenericController implements Serializable, I
     protected void resetLoopCount() {
         loopCount = 0;
         nbLoops = null;
+        staticInfiniteLoops = false;
     }
 
     /**

@@ -370,13 +370,18 @@ public abstract class AbstractTestElement implements TestElement, Serializable, 
 
         @Override
         public JMeterProperty get(Object key) {
-            JMeterProperty overlaid = overlay.get(key);
-            return overlaid != null ? overlaid : base.get(key);
+            if (!overlay.isEmpty()) {
+                JMeterProperty overlaid = overlay.get(key);
+                if (overlaid != null) {
+                    return overlaid;
+                }
+            }
+            return base.get(key);
         }
 
         @Override
         public boolean containsKey(Object key) {
-            return overlay.containsKey(key) || base.containsKey(key);
+            return (!overlay.isEmpty() && overlay.containsKey(key)) || base.containsKey(key);
         }
 
         @Override

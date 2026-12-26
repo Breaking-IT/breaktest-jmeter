@@ -199,6 +199,12 @@ public class ThreadGroup extends AbstractThreadGroup {
     }
 
     @Override
+    public void recoverRunningVersion() {
+        // ThreadGroup is NoThreadClone and shared across all threads; skipping recovery
+        // avoids cross-thread write-lock contention on every iteration (matches OpenModelThreadGroup).
+    }
+
+    @Override
     public ThreadGroupSchema getSchema() {
         return ThreadGroupSchema.INSTANCE;
     }

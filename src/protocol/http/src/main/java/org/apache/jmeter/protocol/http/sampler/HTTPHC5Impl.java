@@ -322,6 +322,16 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
     private record ResolvedAuthManager(List<AuthManagerCredential> credentials) {
     }
 
+    private static final ResolvedAuthManager EMPTY_RESOLVED_AUTH = new ResolvedAuthManager(List.of());
+
+    private RequestConfig cachedRequestConfig;
+    private int cachedAvailabilityTimeout = Integer.MIN_VALUE;
+    private int cachedResponseTimeout = Integer.MIN_VALUE;
+    private int cachedConnectTimeout = Integer.MIN_VALUE;
+    private boolean cachedSse;
+    private boolean cachedAutoRedirects;
+    private boolean cachedKerberos;
+
     /**
      * Resolve on the sampling thread, before async authentication runs on an I/O thread without
      * JMeter variables. Keep the snapshot on the request context, not the cached client, so later
@@ -329,6 +339,10 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
      * to an earlier sample's AuthManager.
      */
     static void resolveAuthManagerForAsyncRequest(HttpContext context, AuthManager authManager) {
+        if (authManager == null) {
+            context.setAttribute(CONTEXT_ATTRIBUTE_RESOLVED_AUTH, EMPTY_RESOLVED_AUTH);
+            return;
+        }
         context.setAttribute(CONTEXT_ATTRIBUTE_RESOLVED_AUTH,
                 new ResolvedAuthManager(List.copyOf(createAuthManagerCredentials(authManager))));
     }
@@ -1687,49 +1701,70 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
      * @throws IOException if hostname/ip to use could not be figured out
      */
     protected void setupRequest(URL url, HttpUriRequestBase httpRequest, HTTPSampleResult res)
-        throws IOException {
-        RequestConfig.Builder rCB = RequestConfig.custom();
+            throws IOException {
+        setupRequest(url, httpRequest, res, true);
+    }
+
+    protected void setupRequest(URL url, HttpUriRequestBase httpRequest, HTTPSampleResult res,
+            boolean addConnectionHeader) throws IOException {
         int availabilityTimeout = testElement.getConnectionAvailabilityTimeout();
-        if (availabilityTimeout >= 0) {
-            // The classic pool waits with Future.get(timeout), where zero means no wait.
-            // Translate the UI's unlimited value to an effectively unbounded, cancellable wait.
-            rCB.setConnectionRequestTimeout(Timeout.ofMilliseconds(
-                    availabilityTimeout == 0 ? Long.MAX_VALUE : availabilityTimeout));
-        }
         int rto = getResponseTimeout();
-        if (rto > 0){
-            rCB.setResponseTimeout(Timeout.ofMilliseconds(rto));
-        }
-
         int cto = getConnectTimeout();
-        if (cto > 0){
-            rCB.setConnectTimeout(Timeout.ofMilliseconds(cto));
-        }
-
-        if (testElement instanceof HTTPSamplerProxy proxy && proxy.isSseEnabled()) {
-            // Cancelling an SSE request must reset its stream without closing a shared H2 connection.
-            rCB.setHardCancellationEnabled(false);
-        }
-        rCB.setRedirectsEnabled(getAutoRedirects());
-        rCB.setMaxRedirects(HTTPSamplerBase.MAX_REDIRECTS);
+        boolean sse = testElement instanceof HTTPSamplerProxy proxy && proxy.isSseEnabled();
+        boolean autoRedirects = getAutoRedirects();
         AuthManager manager = getAuthManager();
         Authorization authorization = manager == null ? null : manager.getAuthForURL(url);
-        rCB.setTargetPreferredAuthSchemes(authorization != null && authorization.getMechanism() == Mechanism.KERBEROS
-                ? List.of(StandardAuthScheme.SPNEGO, StandardAuthScheme.KERBEROS) : authSchemePriority());
-        rCB.setProxyPreferredAuthSchemes(authSchemePriority());
-        httpRequest.setConfig(rCB.build());
+        boolean kerberos = authorization != null && authorization.getMechanism() == Mechanism.KERBEROS;
+        RequestConfig config = cachedRequestConfig;
+        if (config == null || availabilityTimeout != cachedAvailabilityTimeout || rto != cachedResponseTimeout
+                || cto != cachedConnectTimeout || sse != cachedSse || autoRedirects != cachedAutoRedirects
+                || kerberos != cachedKerberos) {
+            RequestConfig.Builder rCB = RequestConfig.custom();
+            if (availabilityTimeout >= 0) {
+                // The classic pool waits with Future.get(timeout), where zero means no wait.
+                // Translate the UI's unlimited value to an effectively unbounded, cancellable wait.
+                rCB.setConnectionRequestTimeout(Timeout.ofMilliseconds(
+                        availabilityTimeout == 0 ? Long.MAX_VALUE : availabilityTimeout));
+            }
+            if (rto > 0) {
+                rCB.setResponseTimeout(Timeout.ofMilliseconds(rto));
+            }
+            if (cto > 0) {
+                rCB.setConnectTimeout(Timeout.ofMilliseconds(cto));
+            }
+            if (sse) {
+                // Cancelling an SSE request must reset its stream without closing a shared H2 connection.
+                rCB.setHardCancellationEnabled(false);
+            }
+            rCB.setRedirectsEnabled(autoRedirects);
+            rCB.setMaxRedirects(HTTPSamplerBase.MAX_REDIRECTS);
+            rCB.setTargetPreferredAuthSchemes(kerberos
+                    ? List.of(StandardAuthScheme.SPNEGO, StandardAuthScheme.KERBEROS) : authSchemePriority());
+            rCB.setProxyPreferredAuthSchemes(authSchemePriority());
+            config = rCB.build();
+            cachedRequestConfig = config;
+            cachedAvailabilityTimeout = availabilityTimeout;
+            cachedResponseTimeout = rto;
+            cachedConnectTimeout = cto;
+            cachedSse = sse;
+            cachedAutoRedirects = autoRedirects;
+            cachedKerberos = kerberos;
+        }
+        httpRequest.setConfig(config);
         // a well-behaved browser is supposed to send 'Connection: close'
         // with the last request to an HTTP server. Instead, most browsers
         // leave it to the server to close the connection after their
         // timeout period. Leave it to the JMeter user to decide.
-        if (getUseKeepAlive()) {
-            httpRequest.setHeader(HTTPConstants.HEADER_CONNECTION, HTTPConstants.KEEP_ALIVE);
-        } else {
-            httpRequest.setHeader(HTTPConstants.HEADER_CONNECTION, HTTPConstants.CONNECTION_CLOSE);
+        if (addConnectionHeader) {
+            if (getUseKeepAlive()) {
+                httpRequest.setHeader(HTTPConstants.HEADER_CONNECTION, HTTPConstants.KEEP_ALIVE);
+            } else {
+                httpRequest.setHeader(HTTPConstants.HEADER_CONNECTION, HTTPConstants.CONNECTION_CLOSE);
+            }
         }
 
         setConnectionHeaders(httpRequest, url, getHeaderManager(), getCacheManager());
-        if (testElement instanceof HTTPSamplerProxy proxy && proxy.isSseEnabled()) {
+        if (sse) {
             if (!httpRequest.containsHeader("Accept")) {
                 httpRequest.setHeader("Accept", "text/event-stream");
             }

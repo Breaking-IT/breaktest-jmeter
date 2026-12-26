@@ -17,6 +17,8 @@
 
 package org.apache.jmeter.samplers;
 
+import org.apache.jmeter.testelement.property.JMeterProperty;
+
 /** Controls whether a completed sampler result is reported to listeners and transactions. */
 public enum SampleIgnorePolicy {
     NEVER("", "sampler_ignore_never"),
@@ -42,7 +44,11 @@ public enum SampleIgnorePolicy {
     }
 
     public static SampleIgnorePolicy from(Sampler sampler) {
-        String value = sampler.getPropertyAsString(PROPERTY);
+        JMeterProperty prop = sampler.getPropertyOrNull(PROPERTY);
+        if (prop == null) {
+            return NEVER;
+        }
+        String value = prop.getStringValue();
         if (value.isEmpty()) {
             return NEVER;
         }

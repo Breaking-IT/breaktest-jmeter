@@ -61,7 +61,6 @@ final class JMeterThreadAssertions {
             }
         }
         JMeterVariables variables = threadContext.getVariables();
-        variables.putObject(JMeterThread.LAST_SAMPLE_OK, parent.isSuccessful());
         variables.put(JMeterThread.LAST_SAMPLE_OK, Boolean.toString(parent.isSuccessful()));
         return evaluated == null ? Set.of() : evaluated;
     }

@@ -111,7 +111,6 @@ import org.apache.hc.core5.http.URIScheme;
 import org.apache.hc.core5.http.config.Lookup;
 import org.apache.hc.core5.http.config.RegistryBuilder;
 import org.apache.hc.core5.http.message.BufferedHeader;
-import org.apache.hc.core5.http.message.StatusLine;
 import org.apache.hc.core5.http.nio.ssl.TlsStrategy;
 import org.apache.hc.core5.http.protocol.HttpContext;
 import org.apache.hc.core5.http2.H2ConnectionException;
@@ -264,6 +263,9 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
     private HTTPHC5Impl kerberosClient;
     private volatile HTTPHC5Impl activeKerberosClient;
     private int bodyBufferHint = BufferedAsyncResponseConsumer.DEFAULT_INITIAL_CAPACITY;
+    private Map<HttpClientKey, HttpClientState> lastOwnerClients;
+    private HttpClientKey lastClientKey;
+    private HttpClientState lastClientState;
 
     HTTPHC5H2Impl(HTTPSamplerBase testElement) {
         super(testElement);
@@ -316,8 +318,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                     clientContext.setCredentialsProvider(clientState.credentialsProvider);
                 }
                 httpRequest = createHttpRequest(toUri(url), method, areFollowingRedirect);
-                setupRequest(url, httpRequest, res);
-                removeHeadersUnsupportedByHttp2(httpRequest);
+                setupRequest(url, httpRequest, res, false);
                 setupPreemptiveBasicAuth(url, httpRequest);
                 setupLocalAddress(clientContext);
             } catch (Exception e) {
@@ -472,13 +473,17 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
             res.setContentType(ct);
             res.setEncodingAndType(ct);
         }
-        StatusLine statusLine = new StatusLine(httpResponse);
-        int statusCode = statusLine.getStatusCode();
-        res.setResponseCode(Integer.toString(statusCode));
-        res.setProtocolVersion(formatProtocolVersion(statusLine.getProtocolVersion()));
+        int statusCode = httpResponse.getCode();
+        ProtocolVersion protocolVersion = httpResponse.getVersion();
+        if (protocolVersion == null) {
+            protocolVersion = HttpVersion.HTTP_1_1;
+        }
+        String reasonPhrase = httpResponse.getReasonPhrase();
+        res.setResponseCode(formatStatusCode(statusCode));
+        res.setProtocolVersion(formatProtocolVersion(protocolVersion));
         boolean successful = isSuccessCode(statusCode);
         recordNetworkEndpointsIfNeeded(clientContext, res, successful, clientState);
-        res.setSentBytes(HTTPHC5Metrics.estimateSentBytes(request, statusLine.getProtocolVersion().getMajor() >= 2
+        res.setSentBytes(HTTPHC5Metrics.estimateSentBytes(request, protocolVersion.getMajor() >= 2
                 ? "HTTP/2" : "HTTP/1.1"));
         if (testElement instanceof HTTPSamplerProxy proxy && proxy.isSseEnabled()) {
             captureResponseHeaders(res, httpResponse, deferDiagnosticHeaders());
@@ -501,7 +506,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         }
         res.sampleEnd();
         currentRequest = null;
-        res.setResponseMessage(statusLine.getReasonPhrase());
+        res.setResponseMessage(reasonPhrase);
         res.setSuccessful(successful);
         captureResponseHeaders(res, httpResponse, deferDiagnosticHeaders());
         if (res.isRedirect()) {
@@ -522,18 +527,24 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
     private HttpClientState setupClient(HttpClientKey key) throws GeneralSecurityException {
         Map<HttpClientKey, HttpClientState> clients = getThreadLocalClients();
-        synchronized (clients) {
-            HttpClientState clientState = clients.get(key);
-            if (clientState != null) {
-                return clientState;
-            }
-            clientState = createClientState(key, clients);
-            clients.put(key, clientState);
-            if (clients instanceof OwnerClients ownerClients && clients.size() > 1) {
-                ownerClients.multiOrigin = true;
-            }
-            return clientState;
+        if (clients == lastOwnerClients && key.equals(lastClientKey)) {
+            return lastClientState;
         }
+        HttpClientState clientState;
+        synchronized (clients) {
+            clientState = clients.get(key);
+            if (clientState == null) {
+                clientState = createClientState(key, clients);
+                clients.put(key, clientState);
+                if (clients instanceof OwnerClients ownerClients && clients.size() > 1) {
+                    ownerClients.multiOrigin = true;
+                }
+            }
+        }
+        lastOwnerClients = clients;
+        lastClientKey = key;
+        lastClientState = clientState;
+        return clientState;
     }
 
     private HttpClientState createClientState(HttpClientKey key, Map<HttpClientKey, HttpClientState> clients)
@@ -1606,15 +1617,35 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         return headerBuf.toString();
     }
 
+    private static String formatStatusCode(int code) {
+        return switch (code) {
+            case 200 -> "200";
+            case 201 -> "201";
+            case 204 -> "204";
+            case 301 -> "301";
+            case 302 -> "302";
+            case 304 -> "304";
+            case 400 -> "400";
+            case 401 -> "401";
+            case 403 -> "403";
+            case 404 -> "404";
+            case 500 -> "500";
+            case 502 -> "502";
+            case 503 -> "503";
+            default -> Integer.toString(code);
+        };
+    }
+
     private static void appendResponseStatusLine(StringBuilder headerBuf, HttpResponse response) {
-        StatusLine statusLine = new StatusLine(response);
-        ProtocolVersion protocolVersion = statusLine.getProtocolVersion();
+        ProtocolVersion protocolVersion = response.getVersion();
+        if (protocolVersion == null) {
+            protocolVersion = HttpVersion.HTTP_1_1;
+        }
         headerBuf.append(formatProtocolVersion(protocolVersion))
                 .append(' ')
-                .append(statusLine.getStatusCode());
-        String reasonPhrase = statusLine.getReasonPhrase();
-        if ((protocolVersion == null || protocolVersion.getMajor() < 2)
-                && StringUtilities.isNotEmpty(reasonPhrase)) {
+                .append(response.getCode());
+        String reasonPhrase = response.getReasonPhrase();
+        if (protocolVersion.getMajor() < 2 && StringUtilities.isNotEmpty(reasonPhrase)) {
             headerBuf.append(' ').append(reasonPhrase);
         }
         headerBuf.append('\n');
@@ -1674,6 +1705,9 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
     @Override
     protected void threadFinished() {
+        lastOwnerClients = null;
+        lastClientKey = null;
+        lastClientState = null;
         if (kerberosClient != null) {
             kerberosClient.threadFinished();
         }

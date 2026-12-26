@@ -267,7 +267,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
      * In Non GUI mode and when best config is used, size never exceeds 1,
      * but as a compromise set it to 2
      */
-    private final Set<String> files = ConcurrentHashMap.newKeySet(2);
+    private volatile Set<String> files;
 
     // TODO do contentType and/or dataEncoding belong in HTTPSampleResult instead?
     private String dataEncoding;// (is this really the character set?) e.g.
@@ -607,7 +607,17 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
      * @return <code>true</code> if the result was previously marked
      */
     public boolean markFile(String filename) {
-        return !files.add(filename != null ? filename : NULL_FILENAME);
+        Set<String> set = files;
+        if (set == null) {
+            synchronized (this) {
+                set = files;
+                if (set == null) {
+                    set = ConcurrentHashMap.newKeySet(2);
+                    files = set;
+                }
+            }
+        }
+        return !set.add(filename != null ? filename : NULL_FILENAME);
     }
 
     public String getResponseCode() {

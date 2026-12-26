@@ -987,6 +987,9 @@ public class JMeterThread implements Runnable, Interruptible {
     }
 
     private void applyForkBoundaryActions(boolean finalBoundary) {
+        if (forkExecutions.isEmpty()) {
+            return;
+        }
         while (true) {
             List<ForkExecution> executions;
             synchronized (forkExecutions) {
@@ -1789,15 +1792,17 @@ public class JMeterThread implements Runnable, Interruptible {
         TestBeanHelper.prepare(sampler);
 
         // Perform the actual sample
+        Thread currentThread = Thread.currentThread();
+        boolean forkThread = isForkWorkerThread();
         currentSamplerForInterruption = sampler;
         currentSamplersForInterruption.add(sampler);
         ActiveSample active = new ActiveSample(sampler);
-        activeSampleWorkers.put(Thread.currentThread(), active);
-        ForkWorker forkWorker = forkWorkers.get(Thread.currentThread());
+        activeSampleWorkers.put(currentThread, active);
+        ForkWorker forkWorker = forkWorkers.isEmpty() ? null : forkWorkers.get(currentThread);
         if (forkWorker != null) {
             forkWorker.sampler = sampler;
         }
-        if (isForkWorkerThread()) {
+        if (forkThread) {
             currentForkSamplersForInterruption.add(sampler);
         }
         if (!sampleMonitors.isEmpty()) {
@@ -1808,6 +1813,7 @@ public class JMeterThread implements Runnable, Interruptible {
                 sampleMonitor.sampleStarting(sampler);
             }
         }
+        boolean activeRemoved = false;
         try {
             if (!running || isIterationEnding() || isCurrentForkStopRequested()) {
                 return null;
@@ -1817,7 +1823,8 @@ public class JMeterThread implements Runnable, Interruptible {
                 // Commit completion before postprocessors can stop the test. Only failures of calls
                 // still active when cancellation is requested are omitted: a call that completed
                 // successfully despite the cancellation race is a real result.
-                activeSampleWorkers.remove(Thread.currentThread());
+                activeSampleWorkers.remove(currentThread);
+                activeRemoved = true;
                 return active.cancelled && result != null && !result.isSuccessful() ? null : result;
             }
         } finally {
@@ -1827,15 +1834,29 @@ public class JMeterThread implements Runnable, Interruptible {
                 }
             }
             currentSamplerForInterruption = null;
-            synchronized (activeSampleWorkers) {
-                activeSampleWorkers.remove(Thread.currentThread());
+            if (!activeRemoved) {
+                synchronized (activeSampleWorkers) {
+                    activeSampleWorkers.remove(currentThread);
+                }
             }
             // Remove by identity: TestElement.equals() compares configuration, so a sibling
             // sampler with identical settings must not be removed in place of this one.
-            currentSamplersForInterruption.removeIf(candidate -> candidate == sampler);
-            currentForkSamplersForInterruption.removeIf(candidate -> candidate == sampler);
+            removeByIdentity(currentSamplersForInterruption, sampler);
+            if (forkThread) {
+                removeByIdentity(currentForkSamplersForInterruption, sampler);
+            }
             if (forkWorker != null) {
                 forkWorker.sampler = null;
+            }
+        }
+    }
+
+    private static <T> void removeByIdentity(List<T> list, T target) {
+        synchronized (list) {
+            for (int i = list.size() - 1; i >= 0; i--) {
+                if (list.get(i) == target) {
+                    list.remove(i);
+                }
             }
         }
     }
@@ -2484,7 +2505,9 @@ public class JMeterThread implements Runnable, Interruptible {
             }
             // Remove by identity: List#remove uses equals(), and equally-configured timer lists
             // from sibling branches would otherwise remove the wrong entry.
-            currentForkTimersForInterruption.removeIf(candidate -> candidate == timers);
+            if (!currentForkTimersForInterruption.isEmpty()) {
+                removeByIdentity(currentForkTimersForInterruption, timers);
+            }
             if (forkWorker != null) {
                 forkWorker.waitingInTimer = false;
                 forkWorker.timers = List.of();

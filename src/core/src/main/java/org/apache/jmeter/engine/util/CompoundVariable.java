@@ -152,6 +152,26 @@ public class CompoundVariable implements Function {
         if (compiledComponents == null || compiledComponents.isEmpty()) {
             return ""; // $NON-NLS-1$
         }
+        if (compiledComponents.size() == 1) {
+            Object item = compiledComponents.get(0);
+            String single;
+            if (item instanceof SimpleVariable simpleVariable) {
+                single = simpleVariable.toString();
+            } else if (item instanceof Function function) {
+                try {
+                    single = function.execute(previousResult, currentSampler);
+                } catch (InvalidVariableException e) {
+                    log.debug("Invalid variable: {}", item, e);
+                    single = "";
+                }
+            } else {
+                single = String.valueOf(item);
+            }
+            if (!isDynamic) {
+                permanentResults = single;
+            }
+            return single;
+        }
 
         StringBuilder results = new StringBuilder();
         for (Object item : compiledComponents) {

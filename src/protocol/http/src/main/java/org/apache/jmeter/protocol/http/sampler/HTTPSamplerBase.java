@@ -1435,7 +1435,8 @@ public abstract class HTTPSamplerBase extends AbstractSampler
         set(getSchema().getCacheManager(), value);
     }
     public ClientCertificateConfig getClientCertificateConfig() {
-        return (ClientCertificateConfig) getProperty("HTTPSampler.client_certificate").getObjectValue();
+        JMeterProperty prop = getPropertyOrNull("HTTPSampler.client_certificate");
+        return prop == null ? null : (ClientCertificateConfig) prop.getObjectValue();
     }
 
     private void setKeystoreConfigProperty(KeystoreConfig value) {
