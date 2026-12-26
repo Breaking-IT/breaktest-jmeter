@@ -82,6 +82,10 @@ public final class LazyLayeredConnectionSocketFactoryHC5 implements LayeredConne
 
     private static volatile CipherPolicy lastPolicy;
 
+    public static boolean hasCustomSocketSettings() {
+        return SOCKET_PROTOCOL_ARRAY != null || CIPHER_SUITE_ARRAY != null;
+    }
+
     public static String[] filteredCiphers(String[] defaults) {
         CipherPolicy policy = lastPolicy;
         if (policy == null || !Arrays.equals(policy.defaults, defaults)) {

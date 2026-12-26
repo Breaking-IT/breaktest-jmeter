@@ -27,6 +27,7 @@ import java.io.UnsupportedEncodingException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.MalformedURLException;
+import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -779,7 +780,11 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
         Map<HttpClientKey, HttpClientState> clients = currentClientCache();
         org.apache.jmeter.protocol.sse.SseSessions.current().registerTransportCleanup(
                 clients, () -> closeConnections(clients));
-        return () -> HTTPCLIENTS_CACHE_PER_THREAD_AND_HTTPCLIENTKEY.set(clients);
+        Runnable borrowDirect = DirectHttp11Client.borrowUserPoolForSse();
+        return () -> {
+            HTTPCLIENTS_CACHE_PER_THREAD_AND_HTTPCLIENTKEY.set(clients);
+            borrowDirect.run();
+        };
     }
 
     private static final class HttpClientState {
@@ -841,6 +846,16 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
     }
 
     private volatile HttpUriRequest currentRequest; // Accessed from multiple threads
+    private volatile Socket activeDirectSocket; // Accessed from multiple threads
+    private volatile boolean directInterrupted;
+
+    void setActiveDirectSocket(Socket socket) {
+        activeDirectSocket = socket;
+    }
+
+    boolean isDirectInterrupted() {
+        return directInterrupted;
+    }
 
     protected HTTPHC5Impl(HTTPSamplerBase testElement) {
         super(testElement);
@@ -873,6 +888,13 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
         if (log.isDebugEnabled()) {
             log.debug("Start : sample {} method {} followingRedirect {} depth {}",
                     url, method, areFollowingRedirect, frameDepth);
+        }
+        if (DirectHttp11Client.isEligible(testElement, url, method, areFollowingRedirect, RETRY_COUNT)) {
+            directInterrupted = false;
+            return DirectHttp11Client.sample(
+                    this, testElement, url, method, areFollowingRedirect, frameDepth,
+                    DISABLE_DEFAULT_UA, IDLE_TIMEOUT, VALIDITY_AFTER_INACTIVITY_TIMEOUT,
+                    TIME_TO_LIVE, REQUEST_SENT_RETRY_ENABLED);
         }
         JMeterVariables jMeterVariables = JMeterContextService.getContext().getVariables();
 
@@ -1660,6 +1682,7 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
             Map<HttpClientKey, ? extends HttpClientState> mapHttpClientPerHttpClientKey) {
         if (resetStateOnThreadGroupIteration.get()) {
             closeCurrentConnections(mapHttpClientPerHttpClientKey);
+            DirectHttp11Client.closeCurrentUserConnections();
             clientContext.setUserToken(null);
             clientContext.getAuthExchanges().clear();
             if (clientState != null) {
@@ -1952,6 +1975,9 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
      * @return the headers as a string
      */
     private static String getOnlyCookieFromHeaders(HttpRequest method) {
+        if (method == null || !method.containsHeader(HTTPConstants.HEADER_COOKIE)) {
+            return "";
+        }
         String cookieHeader= getFromHeadersMatchingPredicate(method, ONLY_COOKIE).trim();
         if(!cookieHeader.isEmpty()) {
             return cookieHeader.substring(HTTPConstants.HEADER_COOKIE_IN_REQUEST.length()).trim();
@@ -2360,6 +2386,7 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
         log.debug("Thread Finished");
         if (JMeterContextService.getContext().getThread() == null) {
             closeThreadLocalConnections();
+            DirectHttp11Client.closeThreadLocalConnections();
         }
         // Engine-owned pools close after all workers and thread listeners finish.
     }
@@ -2368,6 +2395,7 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
     protected void streamFinished() {
         // SSE borrowed the owner's pool. Only user/thread cleanup may close it.
         HTTPCLIENTS_CACHE_PER_THREAD_AND_HTTPCLIENTKEY.remove();
+        DirectHttp11Client.clearBorrowedThreadLocalPool();
     }
 
     private static void closeThreadLocalConnections() {
@@ -2400,6 +2428,13 @@ public class HTTPHC5Impl extends HTTPHCAbstractImpl {
 
     @Override
     public boolean interrupt() {
+        Socket directSocket = activeDirectSocket;
+        if (directSocket != null) {
+            directInterrupted = true;
+            activeDirectSocket = null;
+            JOrphanUtils.closeQuietly(directSocket);
+            return true;
+        }
         HttpUriRequest request = currentRequest;
         if (request != null) {
             currentRequest = null; // don't try twice
