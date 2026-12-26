@@ -98,6 +98,7 @@ class HTTPSamplerCleartextRoutingTest {
     private static HTTPSamplerProxy sampler(String httpProtocol) {
         HTTPSamplerProxy sampler = new HTTPSamplerProxy(HTTPSamplerFactory.IMPL_HTTP_CLIENT5);
         sampler.setHttpProtocol(httpProtocol);
+        sampler.setUseKeepAlive(true);
         return sampler;
     }
 
@@ -173,6 +174,10 @@ class HTTPSamplerCleartextRoutingTest {
                 "what one host negotiated says nothing about another");
         assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, sampler(HTTPSamplerBase.HTTP_PROTOCOL_HTTP_2), HTTPS_URL),
                 "an explicit HTTP/2 sampler keeps its implementation");
+        HTTPSamplerProxy noKeepAlive = sampler("");
+        noKeepAlive.setUseKeepAlive(false);
+        assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, noKeepAlive, HTTPS_URL),
+                "a sampler with keep-alive disabled stays on the negotiating client to preserve Connection semantics");
     }
 
     @Test

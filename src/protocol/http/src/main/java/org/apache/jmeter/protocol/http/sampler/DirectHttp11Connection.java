@@ -48,6 +48,7 @@ final class DirectHttp11Connection {
     final Socket socket;
     final InputStream in;
     final OutputStream out;
+    final DirectTlsStream tlsStream;
     final String tlsProtocol;
     final long ttlDeadlineNanos;
     int currentSoTimeoutMs;
@@ -65,14 +66,16 @@ final class DirectHttp11Connection {
     private String cachedLocalEndpoint;
     private String cachedRemoteEndpoint;
 
-    DirectHttp11Connection(boolean https, String host, int port, Socket socket, String tlsProtocol,
-            int currentSoTimeoutMs, long ttlDeadlineNanos) throws IOException {
+    DirectHttp11Connection(boolean https, String host, int port, Socket socket,
+            InputStream in, OutputStream out, DirectTlsStream tlsStream, String tlsProtocol,
+            int currentSoTimeoutMs, long ttlDeadlineNanos) {
         this.https = https;
         this.host = host;
         this.port = port;
         this.socket = socket;
-        this.in = socket.getInputStream();
-        this.out = socket.getOutputStream();
+        this.in = in;
+        this.out = out;
+        this.tlsStream = tlsStream;
         this.tlsProtocol = tlsProtocol;
         this.currentSoTimeoutMs = currentSoTimeoutMs;
         this.ttlDeadlineNanos = ttlDeadlineNanos;
@@ -284,6 +287,9 @@ final class DirectHttp11Connection {
 
     void closeQuietly() {
         JOrphanUtils.closeQuietly(socket);
+        if (tlsStream != null) {
+            tlsStream.close();
+        }
     }
 
     static final class UserPool {

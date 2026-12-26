@@ -273,6 +273,9 @@ public final class HTTPSamplerFactory {
 
     private static boolean negotiatesOverTls(String impl, HTTPSamplerBase base, URL url) {
         return isTlsHttp11Enabled()
+                // HTTPHC5H2Impl omits Connection: close even when use_keepalive is unset; only
+                // route to the HTTP/1.1 client when keep-alive is explicitly enabled.
+                && base.getUseKeepAlive()
                 && HTTPConstants.PROTOCOL_HTTPS.equalsIgnoreCase(url.getProtocol())
                 && isNegotiatedHttpClient5(impl, base);
     }

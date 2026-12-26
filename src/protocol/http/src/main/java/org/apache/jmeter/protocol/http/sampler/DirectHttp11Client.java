@@ -21,6 +21,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketException;
@@ -40,8 +41,6 @@ import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
-import javax.net.ssl.SSLSocket;
-import javax.net.ssl.SSLSocketFactory;
 
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
 import org.apache.hc.core5.util.VersionInfo;
@@ -526,29 +525,26 @@ final class DirectHttp11Client {
             if (responseTimeoutMs > 0) {
                 raw.setSoTimeout(responseTimeoutMs);
             }
-            Socket effective = raw;
+            InputStream in;
+            OutputStream out;
+            DirectTlsStream tls = null;
             String tlsProtocol = null;
             if (https) {
                 SSLContext sslContext = ((JsseSSLManager) SSLManager.getInstance()).getContext();
-                SSLSocketFactory sf = sslContext.getSocketFactory();
-                SSLSocket ssl = (SSLSocket) sf.createSocket(raw, host, port, true);
-                ownerImpl.setActiveDirectSocket(ssl);
-                String providerName = sslContext.getProvider().getName();
-                if ("SunJSSE".equals(providerName) || "Conscrypt".equals(providerName)) {
-                    ssl.setEnabledCipherSuites(
-                            LazyLayeredConnectionSocketFactoryHC5.filteredCiphers(sf.getDefaultCipherSuites()));
-                }
-                if (responseTimeoutMs > 0) {
-                    ssl.setSoTimeout(responseTimeoutMs);
-                }
-                ssl.startHandshake();
-                tlsProtocol = ssl.getSession().getProtocol();
-                effective = ssl;
+                // Drive SSLEngine directly over the plain JDK socket so blocking I/O never runs
+                // inside ConscryptEngineSocket's synchronized readLock (prevents JDK 21 pinning).
+                tls = DirectTlsStream.connect(sslContext, raw, host, port);
+                in = tls.inputStream();
+                out = tls.outputStream();
+                tlsProtocol = tls.tlsProtocol();
+            } else {
+                in = raw.getInputStream();
+                out = raw.getOutputStream();
             }
             long ttlDeadline = timeToLiveMs > 0
                     ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeToLiveMs) : Long.MAX_VALUE;
             DirectHttp11Connection dc = new DirectHttp11Connection(
-                    https, host, port, effective, tlsProtocol, responseTimeoutMs, ttlDeadline);
+                    https, host, port, raw, in, out, tls, tlsProtocol, responseTimeoutMs, ttlDeadline);
             success = true;
             return dc;
         } finally {
