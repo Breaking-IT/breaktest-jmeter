@@ -344,14 +344,14 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
         private transient Map<String, String> jMeterVariables = Collections.emptyMap();
         private transient boolean jMeterVariablesSet;
         private transient List<TestElementPathEntry> sourceTestElementPath = Collections.emptyList();
-        private transient long decompressedResponseDataSize = -1;
-        private transient byte[] decodedResponseData;
     }
 
     /**
      * Cache for responseData as string to avoid multiple computations
      */
     private transient volatile String responseDataAsString;
+    // Keep the decoded body with its source. Clones may share metadata but replace their response independently.
+    private transient volatile byte[] decodedResponseData;
 
     public SampleResult() {
         this(USE_NANO_TIME, NANOTHREAD_SLEEP);
@@ -362,21 +362,6 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
             metadata = new SampleResultMetadata();
         }
         return metadata;
-    }
-
-    private long decompressedResponseDataSize() {
-        return metadata == null ? -1 : metadata.decompressedResponseDataSize;
-    }
-
-    private void setDecompressedResponseDataSize(long decompressedResponseDataSize) {
-        metadata().decompressedResponseDataSize = decompressedResponseDataSize;
-    }
-
-    private void resetDecompressedResponseDataSize() {
-        if (metadata != null) {
-            metadata.decompressedResponseDataSize = -1;
-            metadata.decodedResponseData = null;
-        }
     }
 
     // Allow test code to change the default useNanoTime setting
@@ -855,7 +840,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
      */
     public void setResponseData(byte[] response) {
         responseDataAsString = null;
-        resetDecompressedResponseDataSize();
+        decodedResponseData = null;
         responseData = response == null ? EMPTY_BA : response;
     }
 
@@ -871,7 +856,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
     @Deprecated
     public void setResponseData(String response) {
         responseDataAsString = null;
-        resetDecompressedResponseDataSize();
+        decodedResponseData = null;
         try {
             responseData = response.getBytes(getDataEncodingWithDefault());
         } catch (UnsupportedEncodingException e) {
@@ -889,7 +874,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
      */
     public void setResponseData(final String response, final String encoding) {
         responseDataAsString = null;
-        resetDecompressedResponseDataSize();
+        decodedResponseData = null;
         String encodeUsing = encoding != null? encoding : DEFAULT_CHARSET;
         try {
             responseData = response.getBytes(encodeUsing);
@@ -917,13 +902,13 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
             return EMPTY_BA;
         }
         if (contentEncoding != null && responseData.length > 0) {
-            if (metadata != null && metadata.decodedResponseData != null) {
-                return metadata.decodedResponseData;
+            byte[] cached = decodedResponseData;
+            if (cached != null) {
+                return cached;
             }
             try {
                 byte[] decoded = ResponseDecoderRegistry.decode(contentEncoding, responseData);
-                metadata().decodedResponseData = decoded;
-                setDecompressedResponseDataSize(decoded.length);
+                decodedResponseData = decoded;
                 return decoded;
             } catch (IOException e) {
                 log.warn("Failed to decompress response data", e);
@@ -939,8 +924,9 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
         if (contentEncoding == null || responseData.length == 0) {
             return responseData;
         }
-        if (metadata != null && metadata.decodedResponseData != null) {
-            return metadata.decodedResponseData;
+        byte[] cached = decodedResponseData;
+        if (cached != null) {
+            return cached;
         }
         try {
             return ResponseDecoderRegistry.decodePrefix(contentEncoding, responseData, maxBytes);
@@ -1896,7 +1882,9 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
     @Override
     public Object clone() {
         try {
-            return super.clone();
+            SampleResult copy = (SampleResult) super.clone();
+            copy.decodedResponseData = null;
+            return copy;
         } catch (CloneNotSupportedException e) {
             throw new IllegalStateException("This should not happen");
         }
@@ -1963,7 +1951,7 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
     public void setResponseData(byte[] data, String contentEncoding) {
         responseData = data == null ? EMPTY_BA : data;
         this.contentEncoding = contentEncoding;
-        resetDecompressedResponseDataSize();
+        decodedResponseData = null;
         responseDataAsString = null;
     }
 
@@ -1972,7 +1960,8 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
     }
 
     public long getDecompressedResponseDataSize() {
-        return decompressedResponseDataSize();
+        byte[] cached = decodedResponseData;
+        return cached == null ? -1 : cached.length;
     }
 
     public long computeDecompressedResponseDataSize() {
@@ -1982,14 +1971,13 @@ public class SampleResult implements Serializable, Cloneable, Searchable {
         if (!isResponseDataCompressed()) {
             return responseData.length;
         }
-        long decompressedResponseDataSize = decompressedResponseDataSize();
-        if (decompressedResponseDataSize >= 0) {
-            return decompressedResponseDataSize;
+        long cachedSize = getDecompressedResponseDataSize();
+        if (cachedSize >= 0) {
+            return cachedSize;
         }
         try {
             byte[] decoded = ResponseDecoderRegistry.decode(contentEncoding, responseData);
-            metadata().decodedResponseData = decoded;
-            setDecompressedResponseDataSize(decoded.length);
+            decodedResponseData = decoded;
             return decoded.length;
         } catch (IOException e) {
             log.warn("Failed to decompress response data", e);

@@ -264,16 +264,18 @@ public class RegexExtractor extends AbstractScopedTestElement implements PostPro
         return -1;
     }
 
+    // ORO handles Unicode word characters and digits where Java defaults to ASCII.
+    // Keep word and digit escapes (including their complements) on the configured engine.
     private static boolean isSafeClassEscape(char c) {
         return switch (c) {
-            case '\\', '-', ']', '[', '^', 'd', 'D', 'w', 'W', 't', 'n', 'r', '"', '\'', '/', '.' -> true;
+            case '\\', '-', ']', '[', '^', 't', 'n', 'r', '"', '\'', '/', '.' -> true;
             default -> false;
         };
     }
 
     private static boolean isSafeRegexEscape(char c) {
         return switch (c) {
-            case '\\', 'd', 'D', 'w', 'W', 't', 'n', 'r', '"', '\'', '/', '.', '-', '_',
+            case '\\', 't', 'n', 'r', '"', '\'', '/', '.', '-', '_',
                     '+', '*', '?', '(', ')', '[', ']', '{', '}', '^', '$', '|' -> true;
             default -> false;
         };

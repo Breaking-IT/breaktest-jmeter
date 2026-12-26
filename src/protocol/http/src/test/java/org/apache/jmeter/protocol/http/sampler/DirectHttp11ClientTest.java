@@ -445,6 +445,32 @@ class DirectHttp11ClientTest {
     }
 
     @Test
+    void chunkLatencyWaitsForPayloadAfterSizeLine() throws Exception {
+        try (var executor = Executors.newSingleThreadExecutor();
+                ServerSocket server = new ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+            var response = executor.submit(() -> {
+                try (Socket socket = server.accept()) {
+                    socket.getInputStream().read(new byte[1024]);
+                    OutputStream out = socket.getOutputStream();
+                    out.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n"
+                            .getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    Thread.sleep(250);
+                    out.write("OK\r\n0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                }
+                return null;
+            });
+            newVirtualUser();
+            HTTPSamplerProxy sampler = http11Sampler(server.getLocalPort(), "/chunk");
+            sampler.setResponseTimeout("3000");
+            HTTPSampleResult result = (HTTPSampleResult) sampler.sample();
+            response.get();
+            assertEquals("OK", result.getResponseDataAsString());
+            assertTrue(result.getLatency() >= 200, "Latency was " + result.getLatency());
+        }
+    }
+
+    @Test
     void rejectsConflictingContentLengthAndDoesNotHangOn101() throws Exception {
         ExecutorService exec = Executors.newCachedThreadPool();
         AtomicInteger reqCount = new AtomicInteger();

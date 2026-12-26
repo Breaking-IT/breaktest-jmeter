@@ -175,17 +175,16 @@ final class DirectHttp11Connection {
         return ep;
     }
 
-    int readByte() throws IOException {
+    boolean ensureReadable() throws IOException {
         if (readPos >= readLimit) {
             readPos = 0;
-            readLimit = 0;
-            int n = in.read(readBuf, 0, readBuf.length);
-            if (n == -1) {
-                return -1;
-            }
-            readLimit = n;
+            readLimit = Math.max(0, in.read(readBuf, 0, readBuf.length));
         }
-        return readBuf[readPos++] & 0xFF;
+        return readPos < readLimit;
+    }
+
+    int readByte() throws IOException {
+        return ensureReadable() ? readBuf[readPos++] & 0xFF : -1;
     }
 
     private void ensureWriteCapacity(int extra) {

@@ -17,6 +17,11 @@
 
 package org.apache.jmeter.samplers;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.zip.GZIPOutputStream;
+
 import org.apache.jmeter.assertions.AssertionResult;
 import org.apache.jmeter.junit.JMeterTestCase;
 import org.apache.jmeter.testelement.TestPlan;
@@ -27,6 +32,28 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 class TestSampleResult implements JMeterSerialTest {
+
+    private static byte[] gzip(String body) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        try (var gzip = new GZIPOutputStream(bytes)) {
+            gzip.write(body.getBytes(StandardCharsets.UTF_8));
+        }
+        return bytes.toByteArray();
+    }
+
+    @Test
+    void clonedSampleHasIndependentDecodedBodyAndSize() throws IOException {
+        SampleResult original = new SampleResult();
+        original.setProtocolVersion("HTTP/2");
+        original.setResponseData(gzip("original"), "gzip");
+        Assertions.assertEquals(8, original.computeDecompressedResponseDataSize());
+        SampleResult copy = (SampleResult) original.clone();
+        copy.setResponseData(gzip("replacement"), "gzip");
+        Assertions.assertArrayEquals("replacement".getBytes(StandardCharsets.UTF_8), copy.getResponseData());
+        Assertions.assertArrayEquals("original".getBytes(StandardCharsets.UTF_8), original.getResponseData());
+        Assertions.assertEquals(8, original.computeDecompressedResponseDataSize());
+        Assertions.assertEquals(11, copy.computeDecompressedResponseDataSize());
+    }
 
     @Test
     void successfulPoolWaitMovesTheWholeMeasurementWindow() {

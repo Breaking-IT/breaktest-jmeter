@@ -117,7 +117,7 @@ public final class HTTPSamplerFactory {
 
     private static final int MAX_TRACKED_TLS_ORIGINS = 4096;
     private static final long TLS_PROBE_WAIT_MS =
-            JMeterUtils.getPropDefault("httpsampler.tls.alpn_probe_wait_ms", 1000L);
+            JMeterUtils.getPropDefault("httpsampler.tls.alpn_probe_wait_ms", 0L);
 
     private static final ConcurrentMap<JMeterThread, UserOriginChoices> USER_HTTP11_ORIGINS =
             new ConcurrentHashMap<>();
@@ -310,10 +310,9 @@ public final class HTTPSamplerFactory {
      * connection; users that first reach the host after it is known to speak only HTTP/1.1
      * start on the HTTP/1.1 implementation.
      *
-     * <p>If another virtual user is currently running the very first TLS negotiation for this
-     * origin, wait briefly (before {@code sampleStart()}) so ramp-up users do not split across
-     * both the async reactor and the direct HTTP/1.1 client. Already-decided users, redirects,
-     * embedded resources, and the probing user itself never wait.
+     * <p>By default each arriving user negotiates independently until a response identifies
+     * the protocol. A positive {@code httpsampler.tls.alpn_probe_wait_ms} opts into waiting
+     * for another user's response before sampleStart(), which can delay scheduled arrivals.
      */
     private static boolean userStartedOnHttp11(
             String originKey, HTTPSamplerBase base, boolean areFollowingRedirect, int frameDepth) {

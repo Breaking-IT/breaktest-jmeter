@@ -27,6 +27,8 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.jmeter.control.LoopController;
 import org.apache.jmeter.protocol.http.util.HTTPConstants;
@@ -212,6 +214,28 @@ class HTTPSamplerCleartextRoutingTest {
         HTTPSamplerFactory.recordNegotiatedProtocol(impl, negotiated, HTTPS_URL, "HTTP/1.1", H11_RESPONSE);
 
         assertFalse(HTTPSamplerFactory.usesHttp11Impl(impl, negotiated, HTTPS_URL));
+    }
+
+    @Test
+    void anotherUserNegotiatesWithoutWaitingForFirstResponseByDefault() throws Exception {
+        newUser();
+        HTTPSamplerProxy owner = sampler("");
+        String impl = owner.getImplementation();
+        var probe = HTTPSamplerFactory.beginNegotiationProbe(impl, owner, HTTPS_URL);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var choice = executor.submit(() -> {
+                newUser();
+                try {
+                    return HTTPSamplerFactory.usesHttp11Impl(impl, sampler(""), HTTPS_URL);
+                } finally {
+                    JMeterContextService.getContext().clear();
+                }
+            });
+            assertFalse(choice.get(500, TimeUnit.MILLISECONDS));
+            assertFalse(probe.future.isDone());
+        } finally {
+            HTTPSamplerFactory.finishNegotiationProbe(HTTPS_URL, probe, impl, owner, null);
+        }
     }
 
     @Test

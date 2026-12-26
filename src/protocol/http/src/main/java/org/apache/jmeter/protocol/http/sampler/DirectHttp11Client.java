@@ -1338,6 +1338,10 @@ final class DirectHttp11Client {
                 break;
             }
             if (first) {
+                // A chunk size line can arrive well before the first payload byte.
+                if (!conn.ensureReadable()) {
+                    throw new EOFException("Premature EOF before chunk payload");
+                }
                 res.latencyEnd();
                 first = false;
             }

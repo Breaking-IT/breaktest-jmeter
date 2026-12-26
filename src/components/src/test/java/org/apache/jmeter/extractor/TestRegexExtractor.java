@@ -67,6 +67,21 @@ public class TestRegexExtractor {
     }
 
     @Test
+    void unicodeClassesMatchConfiguredEnginePreview() {
+        String input = "name=café١";
+        result.setResponseData(input, "UTF-8");
+        extractor.setMatchNumber(1);
+        extractor.setTemplate("$1$");
+        for (String regex : List.of("name=(\\w+)", "name=([\\w]+)", "café(\\d+)", "café([\\d]+)")) {
+            extractor.setRegex(regex);
+            extractor.setDefaultValue("missing");
+            extractor.process();
+            assertEquals(extractor.extractForTesting(input).stream().findFirst().orElse("missing"),
+                    vars.get("regVal"), regex);
+        }
+    }
+
+    @Test
     public void testProcessAllElementsSingleMatch() {
         vars.put("content", "one");
         extractor.setMatchNumber(-1);
