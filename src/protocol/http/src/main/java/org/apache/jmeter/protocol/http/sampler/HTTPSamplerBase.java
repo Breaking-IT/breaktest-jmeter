@@ -2877,6 +2877,14 @@ public abstract class HTTPSamplerBase extends AbstractSampler
      * afterwards when nothing else requires it. Explicit checksum modes are left intact so
      * assertions can still check the requested digest.
      */
+    ResponseProcessingMode effectiveResponseProcessingMode() {
+        return effectiveResponseProcessingMode(getResponseProcessingMode(), isImageParser());
+    }
+
+    static int maxBytesToStorePerRequest() {
+        return MAX_BYTES_TO_STORE_PER_REQUEST;
+    }
+
     private static ResponseProcessingMode effectiveResponseProcessingMode(ResponseProcessingMode configured,
             boolean parsesEmbeddedResources) {
         if (isBodyDiscardingMode(configured) && (parsesEmbeddedResources || isBodyRequiredAfterSample())) {

@@ -17,10 +17,12 @@
 
 package org.apache.jmeter.protocol.http.sampler;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -35,20 +37,28 @@ import org.apache.hc.client5.http.impl.async.CloseableHttpAsyncClient;
 import org.apache.hc.client5.http.protocol.HttpClientContext;
 import org.apache.hc.core5.concurrent.FutureCallback;
 import org.apache.hc.core5.http.ClassicHttpResponse;
+import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.EntityDetails;
 import org.apache.hc.core5.http.Header;
+import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.HttpResponse;
 import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
+import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.apache.hc.core5.http.io.entity.InputStreamEntity;
+import org.apache.hc.core5.http.io.entity.StringEntity;
 import org.apache.hc.core5.http.message.BasicClassicHttpResponse;
+import org.apache.hc.core5.http.nio.AsyncEntityProducer;
 import org.apache.hc.core5.http.nio.AsyncResponseConsumer;
 import org.apache.hc.core5.http.nio.CapacityChannel;
+import org.apache.hc.core5.http.nio.entity.BasicAsyncEntityProducer;
 import org.apache.hc.core5.http.nio.support.BasicRequestProducer;
 import org.apache.hc.core5.http.nio.support.classic.SharedInputBuffer;
 import org.apache.hc.core5.http.protocol.HttpContext;
 import org.apache.hc.core5.util.ByteArrayBuffer;
 import org.apache.hc.core5.util.Timeout;
+import org.apache.jmeter.protocol.http.sampler.HTTPSamplerBase.ResponseProcessingMode;
 import org.apache.jmeter.samplers.SampleResult;
+import org.apache.jmeter.threads.JMeterContextService;
 
 /**
  * Sends a request without a body straight through the async client: a response of up to
@@ -71,11 +81,19 @@ final class BufferedAsyncResponseConsumer implements AsyncResponseConsumer<Class
     /** Bodies shorter than this are collected before the response is handed over; others are streamed. */
     static final int BUFFER_LIMIT = 256 * 1024;
 
+    static final int DEFAULT_INITIAL_CAPACITY = 8 * 1024;
+
+    private static final int MIN_INITIAL_CAPACITY = 1024;
     private static final int MAX_INITIAL_CAPACITY = 64 * 1024;
+    private static final byte[] EMPTY_BYTES = new byte[0];
 
     private final SampleResult result;
     private final Timeout readTimeout;
     private final Object timeoutText;
+    private final boolean directMode;
+    private final ResponseProcessingMode mode;
+    private final int maxBytesToStore;
+    private final int initialCapacityHint;
     /** Completes when the virtual user can take over: whole body buffered, or streaming started. */
     private final CompletableFuture<ClassicHttpResponse> ready = new CompletableFuture<>();
     private volatile long firstByteMillis;
@@ -84,6 +102,12 @@ final class BufferedAsyncResponseConsumer implements AsyncResponseConsumer<Class
     private HttpResponse head;
     private EntityDetails entityDetails;
     private ByteArrayBuffer body;
+    private byte[] bufferedBytes;
+    private int bufferedLength;
+    private boolean discarding;
+    private int truncateAt;
+    private long totalBytes;
+    private int pendingCapacityGrant;
     private CapacityChannel capacityChannel;
     private SharedInputBuffer pipe;
     private ClassicHttpResponse streamed;
@@ -95,10 +119,41 @@ final class BufferedAsyncResponseConsumer implements AsyncResponseConsumer<Class
 
     // VisibleForTesting
     BufferedAsyncResponseConsumer(SampleResult result, int responseTimeoutMillis, Object timeoutText) {
+        this(result, responseTimeoutMillis, timeoutText, false, ResponseProcessingMode.STORE_COMPRESSED,
+                0, MIN_INITIAL_CAPACITY);
+    }
+
+    // VisibleForTesting
+    BufferedAsyncResponseConsumer(SampleResult result, int responseTimeoutMillis, Object timeoutText,
+            boolean directMode, ResponseProcessingMode mode, int maxBytesToStore, int initialCapacityHint) {
         this.result = result;
         this.timeoutText = timeoutText;
         this.readTimeout = responseTimeoutMillis > 0 ? Timeout.ofMilliseconds(responseTimeoutMillis) : null;
+        this.directMode = directMode;
+        this.mode = mode;
+        this.maxBytesToStore = maxBytesToStore;
+        this.initialCapacityHint = Math.max(MIN_INITIAL_CAPACITY, Math.min(initialCapacityHint, MAX_INITIAL_CAPACITY));
         this.lastActivityNanos = System.nanoTime();
+    }
+
+    static boolean canExecuteDirectly(HttpEntity entity) {
+        if (entity == null) {
+            return true;
+        }
+        long len = entity.getContentLength();
+        return entity.isRepeatable()
+                && entity.getContentEncoding() == null
+                && len >= 0 && len <= BUFFER_LIMIT
+                && (entity instanceof StringEntity || entity instanceof ByteArrayEntity);
+    }
+
+    private static AsyncEntityProducer toAsyncEntityProducer(HttpEntity entity) throws IOException {
+        if (entity == null) {
+            return null;
+        }
+        byte[] bytes = EntityUtils.toByteArray(entity);
+        ContentType contentType = ContentType.parseLenient(entity.getContentType());
+        return new BasicAsyncEntityProducer(bytes, contentType);
     }
 
     /**
@@ -110,10 +165,15 @@ final class BufferedAsyncResponseConsumer implements AsyncResponseConsumer<Class
      *                              classic adaptor so timeout results format the same way
      */
     static BufferedAsyncResponseConsumer execute(CloseableHttpAsyncClient client, HttpUriRequestBase request,
-            HttpClientContext context, SampleResult result, int responseTimeoutMillis, Object timeoutText)
+            HttpClientContext context, SampleResult result, int responseTimeoutMillis, Object timeoutText,
+            ResponseProcessingMode mode, int initialCapacityHint)
             throws IOException {
-        BufferedAsyncResponseConsumer consumer = new BufferedAsyncResponseConsumer(result, responseTimeoutMillis, timeoutText);
-        Future<ClassicHttpResponse> future = client.execute(new BasicRequestProducer(request, null), consumer,
+        int maxBytes = JMeterContextService.getContext().isRecording()
+                ? 0 : HTTPSamplerBase.maxBytesToStorePerRequest();
+        BufferedAsyncResponseConsumer consumer = new BufferedAsyncResponseConsumer(
+                result, responseTimeoutMillis, timeoutText, true, mode, maxBytes, initialCapacityHint);
+        AsyncEntityProducer entityProducer = toAsyncEntityProducer(request.getEntity());
+        Future<ClassicHttpResponse> future = client.execute(new BasicRequestProducer(request, entityProducer), consumer,
                 null, context, new FutureCallback<>() {
                     @Override
                     public void completed(ClassicHttpResponse response) {
@@ -208,6 +268,54 @@ final class BufferedAsyncResponseConsumer implements AsyncResponseConsumer<Class
         return response;
     }
 
+    HttpResponse httpResponse() {
+        return streamed != null ? streamed : head;
+    }
+
+    boolean isStreamed() {
+        return streamed != null;
+    }
+
+    int updatedBufferHint(int currentHint) {
+        if (!discarding && pipe == null && bufferedLength > 0 && entityDetails != null
+                && entityDetails.getContentLength() < 0) {
+            return Math.max(MIN_INITIAL_CAPACITY, Math.min(bufferedLength, MAX_INITIAL_CAPACITY));
+        }
+        return currentHint;
+    }
+
+    long applyBufferedBody(SampleResult sample, HTTPSamplerBase sampler) throws IOException {
+        String contentEncoding = entityDetails == null ? null : entityDetails.getContentEncoding();
+        if (entityDetails == null || totalBytes == 0) {
+            sample.latencyEnd();
+            sample.setResponseData(EMPTY_BYTES);
+            return 0;
+        }
+        if (discarding) {
+            sample.setResponseData(EMPTY_BYTES, contentEncoding);
+            return totalBytes;
+        }
+        byte[] bytes = bufferedBytes;
+        int len = bufferedLength;
+        if (mode == ResponseProcessingMode.CHECKSUM_DECODED_MD5
+                || mode == ResponseProcessingMode.CHECKSUM_ENCODED_MD5) {
+            try (InputStream in = new ByteArrayInputStream(bytes, 0, len)) {
+                sampler.readResponse(sample, in, len, contentEncoding);
+            }
+            return totalBytes;
+        }
+        byte[] stored;
+        if (maxBytesToStore > 0 && len > maxBytesToStore) {
+            stored = Arrays.copyOf(bytes, maxBytesToStore);
+        } else if (len == bytes.length) {
+            stored = bytes;
+        } else {
+            stored = Arrays.copyOf(bytes, len);
+        }
+        sample.setResponseData(stored, contentEncoding);
+        return totalBytes;
+    }
+
     /**
      * Stops the exchange if a streamed body was not read to its end, so the connection does
      * not stay leased behind a stalled stream. Call after the response was handled.
@@ -239,14 +347,63 @@ final class BufferedAsyncResponseConsumer implements AsyncResponseConsumer<Class
         lastActivityNanos = System.nanoTime();
         this.head = response;
         this.entityDetails = entityDetails;
+        this.body = null;
+        this.bufferedBytes = null;
+        this.bufferedLength = 0;
+        this.discarding = false;
+        this.truncateAt = 0;
+        this.totalBytes = 0;
+        this.pendingCapacityGrant = 0;
+        this.firstByteMillis = 0;
+        this.pipe = null;
+        this.streamed = null;
+        this.streamingBody = null;
         if (entityDetails == null) {
             firstByteMillis = result.currentTimeInMillis();
-            callback.completed(build());
+            callback.completed(directMode ? null : build());
             return;
         }
-        long length = entityDetails.getContentLength();
-        body = new ByteArrayBuffer(length > 0 ? (int) Math.min(length, MAX_INITIAL_CAPACITY) : 1024);
         resultCallback = callback;
+        if (shouldDiscard(response)) {
+            discarding = true;
+            return;
+        }
+        boolean checksumMode = mode == ResponseProcessingMode.CHECKSUM_DECODED_MD5
+                || mode == ResponseProcessingMode.CHECKSUM_ENCODED_MD5;
+        if (directMode && !checksumMode && maxBytesToStore > 0 && maxBytesToStore < BUFFER_LIMIT) {
+            truncateAt = maxBytesToStore;
+        }
+        long length = entityDetails.getContentLength();
+        int capacity;
+        if (length > 0) {
+            long target = truncateAt > 0 ? Math.min(length, truncateAt) : length;
+            capacity = (int) Math.min(target, MAX_INITIAL_CAPACITY);
+        } else {
+            capacity = truncateAt > 0 ? Math.min(initialCapacityHint, truncateAt) : initialCapacityHint;
+        }
+        body = new ByteArrayBuffer(Math.max(1, capacity));
+    }
+
+    private boolean shouldDiscard(HttpResponse response) {
+        if (!directMode) {
+            return false;
+        }
+        if (mode == ResponseProcessingMode.FETCH_AND_DISCARD) {
+            return true;
+        }
+        return mode == ResponseProcessingMode.STORE_ON_ERROR && response.getCode() < 400;
+    }
+
+    private void grantCapacityIfNeeded(int consumed) throws IOException {
+        pendingCapacityGrant += consumed;
+        if (pendingCapacityGrant >= BUFFER_LIMIT / 2) {
+            CapacityChannel channel = this.capacityChannel;
+            if (channel != null) {
+                int grant = pendingCapacityGrant;
+                pendingCapacityGrant = 0;
+                channel.update(grant);
+            }
+        }
     }
 
     @Override
@@ -270,19 +427,41 @@ final class BufferedAsyncResponseConsumer implements AsyncResponseConsumer<Class
 
     @Override
     public void consume(ByteBuffer src) throws IOException {
-        if (!src.hasRemaining()) {
+        int remaining = src.remaining();
+        if (remaining == 0) {
             return;
         }
         lastActivityNanos = System.nanoTime();
         if (firstByteMillis == 0) {
             firstByteMillis = result.currentTimeInMillis();
         }
+        if (discarding) {
+            totalBytes += remaining;
+            src.position(src.limit());
+            grantCapacityIfNeeded(remaining);
+            return;
+        }
         SharedInputBuffer streaming = pipe;
         if (streaming == null) {
+            if (truncateAt > 0) {
+                totalBytes += remaining;
+                int needed = truncateAt - body.length();
+                if (needed > 0) {
+                    int toCopy = Math.min(needed, remaining);
+                    int oldLimit = src.limit();
+                    src.limit(src.position() + toCopy);
+                    body.append(src);
+                    src.limit(oldLimit);
+                }
+                src.position(src.limit());
+                grantCapacityIfNeeded(remaining);
+                return;
+            }
             // Switch before the buffer holds all granted capacity, or a peer that sends exactly
             // the grant would stall with nobody reading.
-            if (body.length() + src.remaining() < BUFFER_LIMIT) {
+            if (body.length() + remaining < BUFFER_LIMIT) {
                 body.append(src);
+                totalBytes += remaining;
                 return;
             }
             streaming = startStreaming();
@@ -321,6 +500,13 @@ final class BufferedAsyncResponseConsumer implements AsyncResponseConsumer<Class
         if (streaming != null) {
             streaming.markEndStream();
             resultCallback.completed(streamed);
+        } else if (directMode) {
+            if (body != null) {
+                bufferedBytes = body.array();
+                bufferedLength = body.length();
+                body = null;
+            }
+            resultCallback.completed(null);
         } else {
             resultCallback.completed(build());
         }

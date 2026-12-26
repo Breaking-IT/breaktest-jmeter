@@ -138,4 +138,78 @@ class BufferedAsyncResponseConsumerTest {
         assertArrayEquals(data, received.toByteArray());
         assertEquals(1, callback.completed.size(), "the exchange completes when the stream ends");
     }
+
+    @Test
+    void directDiscardCountsBytesWithoutBuffering() throws Exception {
+        SampleResult sample = new SampleResult();
+        BufferedAsyncResponseConsumer consumer = new BufferedAsyncResponseConsumer(
+                sample, 0, "", true, HTTPSamplerBase.ResponseProcessingMode.FETCH_AND_DISCARD, 0, 1024);
+        RecordingCallback callback = new RecordingCallback();
+        RecordingChannel channel = new RecordingChannel();
+        byte[] data = body(3 * LIMIT + 500);
+        consumer.consumeResponse(new BasicHttpResponse(200),
+                new BasicEntityDetails(-1, ContentType.TEXT_PLAIN), null, callback);
+        consumer.updateCapacity(channel);
+
+        int offset = 0;
+        while (offset < data.length) {
+            int n = Math.min(16_384, data.length - offset);
+            consumer.consume(ByteBuffer.wrap(data, offset, n));
+            offset += n;
+        }
+        consumer.streamEnd(null);
+
+        assertFalse(consumer.isStreamed(), "discarded bodies stay on the I/O thread without streaming");
+        long wireBytes = consumer.applyBufferedBody(sample, new HTTPSamplerProxy());
+        assertEquals(data.length, wireBytes);
+        assertEquals(0, sample.getResponseData().length);
+        assertTrue(channel.granted >= data.length, "capacity grants keep large discarded bodies flowing");
+    }
+
+    @Test
+    void directStoreOnErrorDiscardsOkAndStoresErrors() throws Exception {
+        byte[] data = body(4096);
+        SampleResult okSample = new SampleResult();
+        BufferedAsyncResponseConsumer okConsumer = new BufferedAsyncResponseConsumer(
+                okSample, 0, "", true, HTTPSamplerBase.ResponseProcessingMode.STORE_ON_ERROR, 0, 1024);
+        RecordingCallback okCallback = new RecordingCallback();
+        okConsumer.consumeResponse(new BasicHttpResponse(200),
+                new BasicEntityDetails(data.length, ContentType.TEXT_PLAIN), null, okCallback);
+        okConsumer.updateCapacity(new RecordingChannel());
+        okConsumer.consume(ByteBuffer.wrap(data));
+        okConsumer.streamEnd(null);
+        assertEquals(data.length, okConsumer.applyBufferedBody(okSample, new HTTPSamplerProxy()));
+        assertEquals(0, okSample.getResponseData().length);
+
+        SampleResult errSample = new SampleResult();
+        BufferedAsyncResponseConsumer errConsumer = new BufferedAsyncResponseConsumer(
+                errSample, 0, "", true, HTTPSamplerBase.ResponseProcessingMode.STORE_ON_ERROR, 0, 1024);
+        RecordingCallback errCallback = new RecordingCallback();
+        errConsumer.consumeResponse(new BasicHttpResponse(500),
+                new BasicEntityDetails(data.length, ContentType.TEXT_PLAIN), null, errCallback);
+        errConsumer.updateCapacity(new RecordingChannel());
+        errConsumer.consume(ByteBuffer.wrap(data));
+        errConsumer.streamEnd(null);
+        assertEquals(data.length, errConsumer.applyBufferedBody(errSample, new HTTPSamplerProxy()));
+        assertArrayEquals(data, errSample.getResponseData());
+    }
+
+    @Test
+    void directTruncationLimitsStoredBytesWhileCountingFullBody() throws Exception {
+        byte[] data = body(20_000);
+        SampleResult sample = new SampleResult();
+        BufferedAsyncResponseConsumer consumer = new BufferedAsyncResponseConsumer(
+                sample, 0, "", true, HTTPSamplerBase.ResponseProcessingMode.STORE_COMPRESSED, 1024, 8192);
+        RecordingCallback callback = new RecordingCallback();
+        consumer.consumeResponse(new BasicHttpResponse(200),
+                new BasicEntityDetails(-1, ContentType.TEXT_PLAIN), null, callback);
+        consumer.updateCapacity(new RecordingChannel());
+        consumer.consume(ByteBuffer.wrap(data, 0, 500));
+        consumer.consume(ByteBuffer.wrap(data, 500, data.length - 500));
+        consumer.streamEnd(null);
+
+        assertEquals(data.length, consumer.applyBufferedBody(sample, new HTTPSamplerProxy()));
+        assertEquals(1024, sample.getResponseData().length);
+        assertArrayEquals(java.util.Arrays.copyOf(data, 1024), sample.getResponseData());
+    }
 }

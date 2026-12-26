@@ -36,14 +36,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Supplier;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSession;
@@ -101,7 +98,6 @@ import org.apache.hc.client5.http.ssl.NoopHostnameVerifier;
 import org.apache.hc.core5.concurrent.BasicFuture;
 import org.apache.hc.core5.concurrent.DefaultThreadFactory;
 import org.apache.hc.core5.concurrent.FutureCallback;
-import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ConnectionClosedException;
 import org.apache.hc.core5.http.EntityDetails;
 import org.apache.hc.core5.http.Header;
@@ -137,7 +133,6 @@ import org.apache.jmeter.protocol.http.control.DNSCacheManager;
 import org.apache.jmeter.protocol.http.util.ConversionUtils;
 import org.apache.jmeter.protocol.http.util.HTTPConstants;
 import org.apache.jmeter.samplers.SampleResult;
-import org.apache.jmeter.testelement.property.JMeterProperty;
 import org.apache.jmeter.threads.JMeterContextService;
 import org.apache.jmeter.threads.JMeterThread;
 import org.apache.jmeter.threads.JMeterVariables;
@@ -270,6 +265,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
     private HTTPHC5Impl kerberosClient;
     private volatile HTTPHC5Impl activeKerberosClient;
+    private int bodyBufferHint = BufferedAsyncResponseConsumer.DEFAULT_INITIAL_CAPACITY;
 
     HTTPHC5H2Impl(HTTPSamplerBase testElement) {
         super(testElement);
@@ -352,22 +348,31 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                 clientContext.setAttribute(HTTPHC5Impl.CONTEXT_ATTRIBUTE_SAMPLER_RESULT, res);
                 clientContext.setAttribute(CONTEXT_ATTRIBUTE_CONNECTION_MANAGER, clientState.getConnectionManager());
                 boolean sse = testElement instanceof HTTPSamplerProxy proxy && proxy.isSseEnabled();
-                if (HttpClientTuning.DIRECT_ASYNC && !sse && httpRequest.getEntity() == null) {
+                if (HttpClientTuning.DIRECT_ASYNC && !sse
+                        && BufferedAsyncResponseConsumer.canExecuteDirectly(httpRequest.getEntity())) {
                     BufferedAsyncResponseConsumer direct = BufferedAsyncResponseConsumer.execute(
                             clientState.asyncClient, httpRequest, clientContext, res, getResponseTimeout(),
-                            responseTimeout());
+                            responseTimeout(), testElement.effectiveResponseProcessingMode(), bodyBufferHint);
                     try {
-                        fillSampleResult(res, httpRequest, clientContext, clientState, direct.response());
+                        if (direct.isStreamed()) {
+                            fillSampleResult(res, httpRequest, clientContext, clientState, direct.response(),
+                                    direct.response().getEntity(), null);
+                        } else {
+                            fillSampleResult(res, httpRequest, clientContext, clientState, direct.httpResponse(),
+                                    null, direct);
+                            bodyBufferHint = direct.updatedBufferHint(bodyBufferHint);
+                        }
                     } finally {
                         direct.finish();
                     }
                     direct.applyLatency(res);
                 } else {
-                    // Request bodies and SSE streams keep the classic facade over the async client.
+                    // Streaming request bodies and SSE streams keep the classic facade over the async client.
                     CloseableHttpClient client = sse
                             ? new SseHttpClient(clientState.asyncClient, responseTimeout()) : clientState.getClient();
                     client.execute(httpRequest, clientContext, httpResponse -> {
-                        fillSampleResult(res, httpRequest, clientContext, clientState, httpResponse);
+                        fillSampleResult(res, httpRequest, clientContext, clientState, httpResponse,
+                                httpResponse.getEntity(), null);
                         return null;
                     });
                 }
@@ -455,12 +460,9 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         return false;
     }
 
-    private void fillSampleResult(
-            HTTPSampleResult res,
-            HttpUriRequestBase httpRequest,
-            HttpClientContext clientContext,
-            HttpClientState clientState,
-            ClassicHttpResponse httpResponse) throws IOException {
+    private void fillSampleResult(HTTPSampleResult res, HttpUriRequestBase httpRequest,
+            HttpClientContext clientContext, HttpClientState clientState,
+            HttpResponse httpResponse, HttpEntity entity, BufferedAsyncResponseConsumer direct) throws IOException {
         HttpRequest request = clientContext.getRequest();
         if (request == null) {
             request = httpRequest;
@@ -479,16 +481,16 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         boolean successful = isSuccessCode(statusCode);
         recordNetworkEndpointsIfNeeded(clientContext, res, successful, clientState);
         res.setSentBytes(HTTPHC5Metrics.estimateSentBytes(request, statusLine.getProtocolVersion().getMajor() >= 2
-                ? "HTTP/2"
-                : "HTTP/1.1"));
+                ? "HTTP/2" : "HTTP/1.1"));
         if (testElement instanceof HTTPSamplerProxy proxy && proxy.isSseEnabled()) {
             captureResponseHeaders(res, httpResponse, deferDiagnosticHeaders());
             updateUrlAfterRedirect(clientContext, res);
             saveConnectionCookies(httpResponse, res.getURL(), getCookieManager());
         }
-        HttpEntity entity = httpResponse.getEntity();
         long bodyBytes = 0;
-        if (entity == null) {
+        if (direct != null) {
+            bodyBytes = direct.applyBufferedBody(res, testElement);
+        } else if (entity == null) {
             res.latencyEnd();
             res.setResponseData(new byte[0]);
         } else {
@@ -501,7 +503,6 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         }
         res.sampleEnd();
         currentRequest = null;
-        res.setResponseCode(Integer.toString(statusCode));
         res.setResponseMessage(statusLine.getReasonPhrase());
         res.setSuccessful(successful);
         captureResponseHeaders(res, httpResponse, deferDiagnosticHeaders());
