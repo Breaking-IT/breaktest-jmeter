@@ -797,7 +797,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         }
     }
 
-    private static final class H2RouteReuseConnectionManager implements UserConnectionRouter.SelfOwnedManager {
+    static final class H2RouteReuseConnectionManager implements UserConnectionRouter.SelfOwnedManager {
         private final PoolingAsyncClientConnectionManager delegate;
         private final String authority;
         private H2ConnectionCoalescing coalescing;
@@ -809,7 +809,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         private final Set<ManagedAsyncClientConnection> connections = ConcurrentHashMap.newKeySet();
         private final H2SessionTracker sessionTracker;
 
-        private H2RouteReuseConnectionManager(PoolingAsyncClientConnectionManager delegate, String authority) {
+        H2RouteReuseConnectionManager(PoolingAsyncClientConnectionManager delegate, String authority) {
             this.delegate = delegate;
             this.authority = authority;
             sessionTracker = DEBUG_CONNECTION_CLOSURE
@@ -857,16 +857,21 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
         private Future<AsyncConnectionEndpoint> leaseOwn(String id, HttpRoute route, Object state,
                 Timeout requestTimeout, FutureCallback<AsyncConnectionEndpoint> callback) {
+            EndpointLease shared = null;
             synchronized (activeLeases) {
                 EndpointLease active = activeLeases.get(route);
                 if (active != null && active.isConnected() && active.getInfo() != null
                         && HttpVersion.HTTP_2_0.equals(active.getInfo().getProtocol())) {
-                    EndpointLease shared = active.share();
+                    shared = active.share();
                     linkLease(shared);
-                    BasicFuture<AsyncConnectionEndpoint> future = new BasicFuture<>(callback);
-                    future.completed(shared);
-                    return future;
                 }
+            }
+            if (shared != null) {
+                // Completion can enqueue a request synchronously and take the TLS session lock.
+                // The reactor can hold that lock while releasing a lease, so never nest them.
+                BasicFuture<AsyncConnectionEndpoint> future = new BasicFuture<>(callback);
+                future.completed(shared);
+                return future;
             }
             RouteLeaseState routeState = routeStates.computeIfAbsent(
                     route, ignored -> new RouteLeaseState(delegate, route));
@@ -961,8 +966,9 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                     if (active != null && active.root == lease.root) {
                         activeLeases.remove(lease.route);
                     }
-                    delegate.release(lease.root.endpoint, state, keepAlive);
                 }
+                // Returning to the pool can also trigger a waiting request's callback inline.
+                delegate.release(lease.root.endpoint, state, keepAlive);
             } else {
                 delegate.release(endpoint, state, keepAlive);
             }
