@@ -21,8 +21,10 @@ import java.util.concurrent.TimeoutException;
 
 import org.apache.hc.client5.http.EndpointInfo;
 import org.apache.hc.client5.http.HttpRoute;
+import org.apache.hc.client5.http.impl.ConnectionHolder;
 import org.apache.hc.client5.http.impl.nio.PoolingAsyncClientConnectionManager;
 import org.apache.hc.client5.http.nio.AsyncConnectionEndpoint;
+import org.apache.hc.client5.http.nio.ManagedAsyncClientConnection;
 import org.apache.hc.core5.http.HttpVersion;
 import org.apache.hc.core5.http.ProtocolVersion;
 import org.apache.hc.core5.util.Timeout;
@@ -140,6 +142,13 @@ final class RouteLeaseState {
                 notifyAll();
             }
         }
+    }
+
+    /** The endpoint's connection if it speaks HTTP/2, which the pool can lease more than once. */
+    static ManagedAsyncClientConnection http2Connection(AsyncConnectionEndpoint endpoint) {
+        return endpoint instanceof ConnectionHolder holder
+                && holder.get() instanceof ManagedAsyncClientConnection connection
+                && HttpVersion.HTTP_2_0.equals(connection.getProtocolVersion()) ? connection : null;
     }
 
     private static RouteProtocol protocol(AsyncConnectionEndpoint endpoint) {
