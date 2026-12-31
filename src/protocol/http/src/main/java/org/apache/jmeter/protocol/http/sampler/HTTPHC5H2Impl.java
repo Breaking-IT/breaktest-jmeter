@@ -797,7 +797,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         }
     }
 
-    private static final class H2RouteReuseConnectionManager implements UserConnectionRouter.SelfOwnedManager {
+    static final class H2RouteReuseConnectionManager implements UserConnectionRouter.SelfOwnedManager {
         private final PoolingAsyncClientConnectionManager delegate;
         private final String authority;
         private H2ConnectionCoalescing coalescing;
@@ -809,7 +809,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
         private final Set<ManagedAsyncClientConnection> connections = ConcurrentHashMap.newKeySet();
         private final H2SessionTracker sessionTracker;
 
-        private H2RouteReuseConnectionManager(PoolingAsyncClientConnectionManager delegate, String authority) {
+        H2RouteReuseConnectionManager(PoolingAsyncClientConnectionManager delegate, String authority) {
             this.delegate = delegate;
             this.authority = authority;
             sessionTracker = DEBUG_CONNECTION_CLOSURE
@@ -839,6 +839,37 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
             lease.next = null;
         }
 
+        private EndpointLease registerLease(HttpRoute route, AsyncConnectionEndpoint endpoint) {
+            EndpointLease lease = new EndpointLease(this, route, endpoint);
+            synchronized (activeLeases) {
+                activeLeases.put(route, lease);
+                linkLease(lease);
+                // An overlapping release can have passivated the connection since the pool
+                // activated it, before this lease was there for the release to see.
+                ManagedAsyncClientConnection connection = RouteLeaseState.http2Connection(endpoint);
+                if (connection != null) {
+                    connection.activate();
+                }
+            }
+            return lease;
+        }
+
+        /**
+         * The pool passivates a connection on release, which disables its inactivity timeout, even
+         * when another request leased the same HTTP/2 connection meanwhile. Restore the timeout for
+         * that request. Neither activating nor passivating takes the TLS session lock.
+         */
+        private void reactivateIfLeased(ManagedAsyncClientConnection connection) {
+            synchronized (activeLeases) {
+                for (EndpointLease cur = activeHead; cur != null; cur = cur.next) {
+                    if (RouteLeaseState.http2Connection(cur.endpoint) == connection) {
+                        connection.activate();
+                        return;
+                    }
+                }
+            }
+        }
+
         private static HttpRoute routeOf(AsyncConnectionEndpoint endpoint) {
             return endpoint instanceof EndpointLease lease ? lease.route : null;
         }
@@ -857,16 +888,21 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
 
         private Future<AsyncConnectionEndpoint> leaseOwn(String id, HttpRoute route, Object state,
                 Timeout requestTimeout, FutureCallback<AsyncConnectionEndpoint> callback) {
+            EndpointLease shared = null;
             synchronized (activeLeases) {
                 EndpointLease active = activeLeases.get(route);
                 if (active != null && active.isConnected() && active.getInfo() != null
                         && HttpVersion.HTTP_2_0.equals(active.getInfo().getProtocol())) {
-                    EndpointLease shared = active.share();
+                    shared = active.share();
                     linkLease(shared);
-                    BasicFuture<AsyncConnectionEndpoint> future = new BasicFuture<>(callback);
-                    future.completed(shared);
-                    return future;
                 }
+            }
+            if (shared != null) {
+                // Completion can enqueue a request synchronously and take the TLS session lock.
+                // The reactor can hold that lock while releasing a lease, so never nest them.
+                BasicFuture<AsyncConnectionEndpoint> future = new BasicFuture<>(callback);
+                future.completed(shared);
+                return future;
             }
             RouteLeaseState routeState = routeStates.computeIfAbsent(
                     route, ignored -> new RouteLeaseState(delegate, route));
@@ -898,11 +934,7 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
             return delegate.lease(id, route, state, requestTimeout, new FutureCallback<>() {
                 @Override
                 public void completed(AsyncConnectionEndpoint endpoint) {
-                    EndpointLease lease = new EndpointLease(H2RouteReuseConnectionManager.this, route, endpoint);
-                    synchronized (activeLeases) {
-                        activeLeases.put(route, lease);
-                        linkLease(lease);
-                    }
+                    EndpointLease lease = registerLease(route, endpoint);
                     routeState.leaseCompleted(lease);
                     if (DEBUG_CONNECTION_CLOSURE) {
                         logConnectionClosureDebug(
@@ -961,7 +993,13 @@ public final class HTTPHC5H2Impl extends HTTPHC5Impl {
                     if (active != null && active.root == lease.root) {
                         activeLeases.remove(lease.route);
                     }
-                    delegate.release(lease.root.endpoint, state, keepAlive);
+                }
+                // The release detaches the endpoint from its connection, so look it up first.
+                ManagedAsyncClientConnection connection = RouteLeaseState.http2Connection(lease.root.endpoint);
+                // Returning to the pool can also trigger a waiting request's callback inline.
+                delegate.release(lease.root.endpoint, state, keepAlive);
+                if (connection != null) {
+                    reactivateIfLeased(connection);
                 }
             } else {
                 delegate.release(endpoint, state, keepAlive);
