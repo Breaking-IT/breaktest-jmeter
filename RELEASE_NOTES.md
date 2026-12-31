@@ -13,6 +13,13 @@ CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 -->
 
+# BreakTest 2026.12.31 — HTTP/2 parallel request fix
+
+- Fixed a deadlock that could stall parallel HTTP/2 requests when one stream finished as another started on the same connection.
+- Active HTTP/2 requests now keep their inactivity timeout when the connection pool releases a previous lease. ([#310](https://github.com/Breaking-IT/breaktest-jmeter/pull/310))
+
+[Full changelog since 2026.12.26](https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.12.26...2026.12.31)
+
 # BreakTest 2026.12.26 — HTTP sampling and TLS performance
 
 - Reduce CPU use for new HTTPS connections, HTTP/2 sampling and compressed response processing. Eligible HTTPS requests use Conscrypt when available. Set https.tls_provider=jdk to select JDK TLS.

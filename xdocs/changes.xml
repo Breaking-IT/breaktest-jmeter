@@ -24,6 +24,13 @@
 <body>
 <section name="Release Notes">
 
+<h1>BreakTest 2026.12.31 — HTTP/2 parallel request fix</h1>
+<ul>
+  <li>Fixed a deadlock that could stall parallel HTTP/2 requests when one stream finished as another started on the same connection.</li>
+  <li>Active HTTP/2 requests now keep their inactivity timeout when the connection pool releases a previous lease.</li>
+</ul>
+<p><a href="https://github.com/Breaking-IT/breaktest-jmeter/pull/310">#310</a> · <a href="https://github.com/Breaking-IT/breaktest-jmeter/compare/2026.12.26...2026.12.31">Full changelog since 2026.12.26</a></p>
+
 <h1>BreakTest 2026.12.26 — HTTP sampling and TLS performance</h1>
 <ul>
   <li>Reduce CPU use for new HTTPS connections, HTTP/2 sampling and compressed response processing. Eligible HTTPS requests use Conscrypt when available. Set https.tls_provider=jdk to select JDK TLS.</li>
